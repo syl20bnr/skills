@@ -66,7 +66,7 @@ When the user asks for a loop on some work:
    example `CARGO_BUILD_JOBS=4` so parallel builds don't overheat the machine),
    `MAX_ROUNDS`, `MAX_COST`.
 6. **Commit the loop directory** on the branch the rounds will work on.
-7. **Start and watch:** `loop.sh -d … detach`, then `loop.sh -d … tmux`.
+7. **Start and watch:** `loop.sh -d … start`, then `loop.sh -d … tmux`.
 
 Before starting, read the rendered prompt once (`loop.sh prompt 1`): it is exactly what the
 first round will see.
@@ -75,7 +75,7 @@ first round will see.
 
 ```sh
 L=/path/to/skills/loops/long-running-loop/loop.sh   # or an alias
-$L -d .loop detach            # start in the background (survives the terminal)
+$L -d .loop start             # start in the background (survives the terminal)
 $L -d .loop tmux              # watch: transcript | loop log / commits by round
 $L -d .loop status            # running or not, last rounds, cost
 $L -d .loop inbox "From now on, ..."   # steer the next round
@@ -83,7 +83,7 @@ $L -d .loop stop              # stop after the current round (clean)
 $L -d .loop stop --now        # stop now, killing the round (its files stay on disk)
 ```
 
-`-d` defaults to `./.loop`, so from the work tree's root `loop.sh detach` is enough.
+`-d` defaults to `./.loop`, so from the work tree's root `loop.sh start` is enough.
 
 **On Windows, use `loop.ps1`** (PowerShell 7+, next to `loop.sh`) with the same arguments:
 `loop.ps1 -d .loop detach`. It needs only git and the `claude` CLI. `detach` starts the loop
@@ -98,7 +98,7 @@ them off.
 |---|---|
 | `init` | Creates the loop directory from the templates (keeps existing files). |
 | `run` | Runs the loop in this terminal. Ctrl-C kills the current round too. |
-| `detach` | Runs the loop in the background with `nohup`; refuses to start a second one. |
+| `start` | Starts the loop in the background with `nohup`; refuses to start a second one. |
 | `stop [--now]` | Stops after the current round; `--now` kills the round. |
 | `status` | Running or not, stop requested, the last 15 log lines in colour. |
 | `follow` | Live view: the loop log in colour and, under the running round, its last events (`FOLLOW_LINES=0` for the log only). |
@@ -125,7 +125,7 @@ The views only read: Ctrl-C in a view, or closing the tmux session, never touche
 - **Answer questions** the rounds leave under "Questions" in PROGRESS through the inbox; a
   round never waits for an answer and continues with independent work.
 - **Change settings** in `loop.conf`, then restart (`stop`, wait for "Stopped on request",
-  `detach`). A running loop keeps the code and settings it started with.
+  `start`). A running loop keeps the code and settings it started with.
 
 ## The round protocol
 
@@ -171,8 +171,8 @@ already encode them.
   240 GB of build output, an overheated Mac (`kernel_task` throttling) and random test
   processes killed at startup. Reuse a fixed set of build directories, cap parallel jobs
   (`EXPORT_ENV="CARGO_BUILD_JOBS=4"`), keep scratch out of Spotlight and backups.
-- **Detach the loop from the terminal.** A frozen or closed terminal, or Ctrl-C, kills the
-  round with the loop. `detach` runs it under `nohup`; the views are separate commands.
+- **Start the loop detached from the terminal.** A frozen or closed terminal, or Ctrl-C, kills the
+  round with the loop. `start` runs it under `nohup`; the views are separate commands.
 - **Gates must cover what users touch.** The representative flow scrolled with a mouse
   wheel; a trackpad gesture took another path and lagged. A slow page outside the flow went
   unnoticed until a sweep of every page was added to the gates. Put every interaction kind
@@ -188,8 +188,8 @@ already encode them.
 
 ## Troubleshooting
 
-- **"`follow` doesn't start the loop":** it doesn't; only `run` and `detach` do.
-- **Nothing happens after a checkpoint:** by design. Review PROGRESS, then `detach` again.
+- **"`follow` doesn't start the loop":** it doesn't; only `run` and `start` do.
+- **Nothing happens after a checkpoint:** by design. Review PROGRESS, then `start` again.
 - **"The loop is already running" but nothing moves:** `status` shows the pid; `stop --now`
   if it is stuck. A stale lock (dead pid) is ignored automatically.
 - **A round ended with "no status line":** read its `state/logs/round-NNN.json` (`.result`,

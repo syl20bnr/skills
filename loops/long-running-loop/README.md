@@ -47,7 +47,7 @@ $L init           # creates .loop/ from the templates
 # write .loop/PLAN.md (or ask Claude to, from your brief), the first Now items
 # in .loop/PROGRESS.md, and adjust .loop/loop.conf; then commit .loop/
 $L prompt 1       # read exactly what the first round will see
-$L detach         # start in the background (survives the terminal)
+$L start          # start in the background (survives the terminal)
 $L tmux           # watch it
 ```
 
@@ -83,7 +83,7 @@ The templates for all of them are in [`templates/`](templates).
 | Command | What it does |
 |---|---|
 | `init` | Create the loop directory from the templates (keeps existing files). |
-| `run` / `detach` | Run the loop in this terminal, or in the background. |
+| `run` / `start` | Run the loop in this terminal, or in the background. |
 | `stop [--now]` | Stop after the current round, or kill it now. |
 | `status` | Running or not, the last rounds, cost. |
 | `inbox [TEXT]` | Append a dated instruction to `INBOX.md` (no text: open `$EDITOR`). |

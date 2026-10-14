@@ -19,7 +19,7 @@
 #
 #   init              create LOOP_DIR with the six files, loop.conf and state/
 #   run               run the loop in this terminal (Ctrl-C kills the current round)
-#   detach            run the loop in the background, detached from the terminal
+#   start             start the loop in the background, detached from the terminal
 #   stop [--now]      stop after the current round (--now: kill the round too)
 #   status            running or not, the last rounds, cost
 #   follow            live view: the loop log in colour and the round's last events
@@ -91,7 +91,7 @@ Next:
      of PROGRESS.md. Ask Claude to draft them from your brief if you like.
   2. List in CLEANUP.md what every round must clean up at its end (or delete it).
   3. Adjust loop.conf (model, effort, limits, extra directories, environment).
-  4. Commit the loop directory, then: $(basename "$SELF") -d $LOOP_DIR detach
+  4. Commit the loop directory, then: $(basename "$SELF") -d $LOOP_DIR start
      and watch it with: $(basename "$SELF") -d $LOOP_DIR tmux
 EOF
   exit 0
@@ -710,15 +710,15 @@ tmux_view() {
 # ---------------------------------------------------------------- commands
 
 case "$CMD" in
-  run|start) run_loop ;;
-  detach)
+  run) run_loop ;;
+  start)
     if pid="$(running_pid)"; then echo "The loop is already running (pid $pid)."; exit 0; fi
-    nohup "$SELF" -d "$LOOP_DIR" run >> "$LOGS/detached.out" 2>&1 &
+    nohup "$SELF" -d "$LOOP_DIR" run >> "$LOGS/start.out" 2>&1 &
     sleep 2
     if pid="$(running_pid)"; then
       echo "${GREEN}Loop started${RST} in the background (pid $pid). Watch: follow, watch or tmux. Stop: stop."
     else
-      die "The loop didn't start; see $LOGS/detached.out."
+      die "The loop didn't start; see $LOGS/start.out."
     fi ;;
   stop)
     if [ "${1:-}" = --now ]; then
