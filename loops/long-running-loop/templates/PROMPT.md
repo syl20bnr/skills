@@ -17,6 +17,7 @@ decide, record, continue.
    into PLAN.md (goal, rules, decisions, checklist items) or PROGRESS.md (Now, at the
    right priority), or into MEMORY.md only when the item explicitly asks to remember a
    fundamental concept there, then empty the inbox (keep its header). Commit these together.
+   Then delete `{{READ}}` if it exists: you have just read the inbox.
 
 Open other files only when PLAN or PROGRESS points to them and you need them. Grep, read
 in slices, reduce logs to their failures: context is the budget of a round.
@@ -43,6 +44,12 @@ organises it (one batch per track when the plan has tracks).
 - Each finished piece of work is its own focused commit. Commit before any long
   verification run, so an interrupted round never loses finished work.
 - Measure what the plan's gates measure when the round changed behaviour they cover.
+- **Read the inbox now when asked.** Between steps (after each commit, each subagent's
+  result, before and after any long run), check whether `{{READ}}` exists. If it does, the
+  user wants their new inbox items taken in now, not next round: read `{{INBOX}}`, fold
+  and empty it as in "Read first", commit, then delete `{{READ}}`. Let those items change
+  what is left of this round (a new top priority, a stop, a correction) at once. Never
+  create or commit `{{READ}}` yourself.
 
 Keep the round bounded: once this round's batch is committed and recorded, end it. Don't
 start another batch. If your context grows large before that (long logs, many files),

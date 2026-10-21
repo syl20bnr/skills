@@ -13,7 +13,8 @@
 #   PROMPT.md    the prompt every round starts with ({{PLACEHOLDERS}} are filled in)
 #   INBOX.md     your new instructions; the next round folds them into PLAN/PROGRESS
 #   CLEANUP.md   what a short session cleans up after each round (optional)
-# plus loop.conf (settings) and state\ (logs, lock, scratch; git-ignored).
+# plus loop.conf (settings) and state\ (logs, lock, scratch; git-ignored). A `.read`
+# file next to them (git-ignored) asks the running round to read the inbox now.
 #
 # Usage: loop.ps1 [-d LOOP_DIR] COMMAND [ARGS]
 #
@@ -28,7 +29,9 @@
 #                     the work tree's commits, grouped by round, refreshing
 #   panes             a Windows Terminal tab with watch, follow and commits in three
 #                     panes (`tmux` is an alias)
-#   inbox [TEXT]      append a dated instruction to INBOX.md (no TEXT: open $env:EDITOR)
+#   inbox [--now] [TEXT]
+#                     append a dated instruction to INBOX.md (no TEXT: open $env:EDITOR);
+#                     --now: also create .read so the running round reads it now
 #   cleanup           run CLEANUP.md now, for the last round (not while the loop runs)
 #   prompt [N]        print the prompt round N would get
 #   config            print the effective settings
@@ -111,7 +114,7 @@ if ($CMD -eq 'init') {
     else { Copy-Item -LiteralPath (Join-Path $TEMPLATES $f) -Destination $dst; Out-Line "created  $dst" }
   }
   $gi = Join-Path $LOOP_DIR '.gitignore'
-  if (-not (Test-Path -LiteralPath $gi)) { [IO.File]::WriteAllText($gi, "state/`n") }
+  if (-not (Test-Path -LiteralPath $gi)) { [IO.File]::WriteAllText($gi, "state/`n.read`n") }
   Out-Line @"
 
 Next:
@@ -215,6 +218,7 @@ $PROGRESS = Join-Path $LOOP_DIR 'PROGRESS.md'
 $PROMPT = Join-Path $LOOP_DIR 'PROMPT.md'
 $INBOX = Join-Path $LOOP_DIR 'INBOX.md'
 $CLEANUP = Join-Path $LOOP_DIR 'CLEANUP.md'
+$READ_FLAG = Join-Path $LOOP_DIR '.read'
 $LOGS = Join-Path $STATE_DIR 'logs'
 $SUMMARY = Join-Path $LOGS 'loop.log'
 $LOCK = Join-Path $STATE_DIR 'loop.lock'
@@ -289,6 +293,7 @@ function Get-RenderedPrompt($n, [string]$file = $PROMPT) {
   $map = [ordered]@{
     LOOP_DIR = $LOOP_DIR; WORKDIR = $WORKDIR; STATE_DIR = $STATE_DIR; SCRATCH = $SCRATCH
     MEMORY = $MEMORY; PLAN = $PLAN; PROGRESS = $PROGRESS; INBOX = $INBOX; CLEANUP = $CLEANUP
+    READ = $READ_FLAG
     ROUND = "$n"; MAX_ROUNDS = "$MAX_ROUNDS"; BRANCH = "$branch"; NAME = $NAME
   }
   foreach ($k in $map.Keys) { $p = $p.Replace("{{$k}}", [string]$map[$k]) }
@@ -853,13 +858,20 @@ switch ($CMD) {
   'commits' { Show-Commits }
   { $_ -in 'panes', 'tmux' } { Open-Panes }
   'inbox' {
+    $text = @($CMD_ARGS)
+    $now = $text.Count -gt 0 -and $text[0] -eq '--now'
+    if ($now) { $text = @($text | Select-Object -Skip 1) }
     if (-not (Test-Path -LiteralPath $INBOX)) { [IO.File]::WriteAllText($INBOX, "# Inbox`n") }
-    if ($CMD_ARGS.Count -gt 0) {
-      [IO.File]::AppendAllText($INBOX, "`n- $(Get-Date -Format 'yyyy-MM-dd HH:mm'): $($CMD_ARGS -join ' ')`n")
-      Out-Line "Added to $INBOX; the next round takes it in."
+    if ($text.Count -gt 0) {
+      [IO.File]::AppendAllText($INBOX, "`n- $(Get-Date -Format 'yyyy-MM-dd HH:mm'): $($text -join ' ')`n")
+      if (-not $now) { Out-Line "Added to $INBOX; the next round takes it in." }
     } else {
       $editor = if ($env:EDITOR) { $env:EDITOR } else { 'notepad.exe' }
       & $editor $INBOX
+    }
+    if ($now) {
+      [IO.File]::WriteAllText($READ_FLAG, '')
+      Out-Line "${MAGENTA}Added to $INBOX; the running round reads it at its next step$RST (and removes $READ_FLAG)."
     }
   }
   'cleanup' {

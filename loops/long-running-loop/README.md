@@ -72,6 +72,7 @@ the brief, the plan and the settings.
 | `PROGRESS.md` | What happened and what's next: status, the ordered **Now** list, questions, blockers, one log line per round. |
 | `PROMPT.md` | The generic prompt every round starts with; `loop.sh` fills its `{{PLACEHOLDERS}}`. |
 | `INBOX.md` | Your new instructions. The next round folds them into PLAN or PROGRESS and empties it. |
+| `.read` | Optional, git-ignored flag: while it exists, the running round reads the inbox at its next step, then deletes it. |
 | `CLEANUP.md` | Optional. The prompt of a short cleanup session the driver runs after each round (see below). |
 | `loop.conf` | Settings: model, effort, git author, scratch directory, limits. The environment overrides them. |
 | `state/` | Logs, lock, stop file, scratch. Git-ignored. |
@@ -86,7 +87,7 @@ The templates for all of them are in [`templates/`](templates).
 | `run` / `start` | Run the loop in this terminal, or in the background. |
 | `stop [--now]` | Stop after the current round, or kill it now. |
 | `status` | Running or not, the last rounds, cost. |
-| `inbox [TEXT]` | Append a dated instruction to `INBOX.md` (no text: open `$EDITOR`). |
+| `inbox [--now] [TEXT]` | Append a dated instruction to `INBOX.md` (no text: open `$EDITOR`); `--now` also creates `.read` so the running round reads it right away. |
 | `follow` / `watch` | Live views: the loop log with the round's last events, or the round's full transcript in colour. |
 | `commits` | The work tree's commits grouped by round. |
 | `tmux` | `watch`, `follow` and `commits` in three panes. |

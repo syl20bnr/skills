@@ -13,7 +13,8 @@
 #   PROMPT.md    the prompt every round starts with ({{PLACEHOLDERS}} are filled in)
 #   INBOX.md     your new instructions; the next round folds them into PLAN/PROGRESS
 #   CLEANUP.md   what a short session cleans up after each round (optional)
-# plus loop.conf (settings) and state/ (logs, lock, scratch; git-ignored).
+# plus loop.conf (settings) and state/ (logs, lock, scratch; git-ignored). A `.read`
+# file next to them (git-ignored) asks the running round to read the inbox now.
 #
 # Usage: loop.sh [-d LOOP_DIR] COMMAND [ARGS]
 #
@@ -27,7 +28,9 @@
 #   commits [-r N] [-n N] [--once]
 #                     the work tree's commits, grouped by round, refreshing
 #   tmux              a tmux session with watch, follow and commits in three panes
-#   inbox [TEXT]      append a dated instruction to INBOX.md (no TEXT: open $EDITOR)
+#   inbox [--now] [TEXT]
+#                     append a dated instruction to INBOX.md (no TEXT: open $EDITOR);
+#                     --now: also create .read so the running round reads it now
 #   cleanup           run CLEANUP.md now, for the last round (not while the loop runs)
 #   prompt [N]        print the prompt round N would get
 #   config            print the effective settings
@@ -81,7 +84,7 @@ if [ "$CMD" = init ]; then
       cp "$TEMPLATES/$f" "$LOOP_DIR/$f" && echo "created  $LOOP_DIR/$f"
     fi
   done
-  [ -e "$LOOP_DIR/.gitignore" ] || printf 'state/\n' > "$LOOP_DIR/.gitignore"
+  [ -e "$LOOP_DIR/.gitignore" ] || printf 'state/\n.read\n' > "$LOOP_DIR/.gitignore"
   cat <<EOF
 
 Next:
@@ -151,6 +154,7 @@ PROGRESS="$LOOP_DIR/PROGRESS.md"
 PROMPT="$LOOP_DIR/PROMPT.md"
 INBOX="$LOOP_DIR/INBOX.md"
 CLEANUP="$LOOP_DIR/CLEANUP.md"
+READ_FLAG="$LOOP_DIR/.read"
 LOGS="$STATE_DIR/logs"
 SUMMARY="$LOGS/loop.log"
 LOCK="$STATE_DIR/loop.lock"
@@ -229,6 +233,7 @@ render_prompt() {
   p="${p//\{\{PROGRESS\}\}/$PROGRESS}"
   p="${p//\{\{INBOX\}\}/$INBOX}"
   p="${p//\{\{CLEANUP\}\}/$CLEANUP}"
+  p="${p//\{\{READ\}\}/$READ_FLAG}"
   p="${p//\{\{ROUND\}\}/$1}"
   p="${p//\{\{MAX_ROUNDS\}\}/$MAX_ROUNDS}"
   p="${p//\{\{BRANCH\}\}/$branch}"
@@ -734,12 +739,17 @@ case "$CMD" in
   commits) commits_view "$@" ;;
   tmux) tmux_view ;;
   inbox)
+    now=0; [ "${1:-}" = --now ] && { now=1; shift; }
     [ -f "$INBOX" ] || printf '# Inbox\n' > "$INBOX"
     if [ $# -gt 0 ]; then
       printf '\n- %s: %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$INBOX"
-      echo "Added to $INBOX; the next round takes it in."
+      [ "$now" = 1 ] || echo "Added to $INBOX; the next round takes it in."
     else
       "${EDITOR:-vi}" "$INBOX"
+    fi
+    if [ "$now" = 1 ]; then
+      touch "$READ_FLAG"
+      echo "${MAGENTA}Added to $INBOX; the running round reads it at its next step${RST} (and removes $READ_FLAG)."
     fi ;;
   cleanup)
     if pid="$(running_pid)"; then die "The loop is running (pid $pid): it cleans up after each round."; fi

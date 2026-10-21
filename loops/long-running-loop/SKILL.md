@@ -27,6 +27,7 @@ A loop is a directory (default `.loop/` at the root of the work tree) holding:
 | `PROGRESS.md` | The state: Status, the ordered **Now** list, uncommitted work to preserve, open questions, blockers, one Log line per round. | Rounds, every round. |
 | `PROMPT.md` | The prompt every round starts with. Generic: it tells the round how to read, work and end. `{{PLACEHOLDERS}}` are filled in by `loop.sh`. | Rarely changed. Project rules go in PLAN.md, not here. |
 | `INBOX.md` | Your new instructions, as dated bullets. The next round folds them into PLAN or PROGRESS and empties it. | You, any time, even mid-round (`loop.sh inbox "..."`). |
+| `.read` | Optional, empty, git-ignored. While it exists, the running round reads the inbox at its next step (after a commit, a subagent's result, a long run) instead of next round, folds it in, then deletes `.read`. Every round also deletes it after its usual inbox read. | You (`loop.sh inbox --now "..."`, or `touch .loop/.read`); the round removes it. |
 | `CLEANUP.md` | Optional. The prompt of a short session (`CLEANUP_MODEL`, Sonnet by default) the driver runs after every round that ended with its status line: it stops processes the round left, empties TMPDIR, prunes stale build outputs, and ends with `CLEANUP: freed <N> GB, stopped <M> process(es)`, which the loop log shows as `Round N cleanup: …`. Absent: no cleanup. | You, at setup or any time. |
 | `loop.conf` | Settings (shell assignments); the environment overrides them. | You. |
 | `state/` | Logs (`loop.log`, `round-NNN.json`), lock, stop file, default scratch. Git-ignored. | `loop.sh`. |
@@ -105,7 +106,7 @@ them off.
 | `watch` | Streams the loop log's new lines (bold magenta) and the running round's transcript: thinking (grey), messages (green), tool calls (yellow, input in cyan, `(bg)` when backgrounded), results with their duration and first lines (dim, errors in red), subagents marked `[sub]`. Switches to each new round's session by itself, skipping other Claude sessions in the same folder. `WATCH_LINES` sets the history shown at start, `WATCH_THINKING=0` hides thinking. |
 | `commits [-r N] [-n N] [--once]` | The work tree's commits grouped by round (from the loop log), oldest first, one per line: `<sha> 2h ago (<files>f/+<added>/-<removed>) <message>`. |
 | `tmux` | A tmux session: `watch` on the left, `follow` (log only) top right, `commits -r 3` bottom right. Reattaches if it exists. Only displays: it never starts or stops the loop. |
-| `inbox [TEXT]` | Appends a dated bullet to INBOX.md, or opens it in `$EDITOR`. |
+| `inbox [--now] [TEXT]` | Appends a dated bullet to INBOX.md, or opens it in `$EDITOR`. `--now` also creates `.read`, so the running round reads the inbox at its next step. |
 | `cleanup` | Runs CLEANUP.md now, for the last round (refuses while the loop runs). |
 | `prompt [N]` | Prints the prompt round N gets. |
 | `config` | Prints every setting with its effective value. |
@@ -120,6 +121,9 @@ The views only read: Ctrl-C in a view, or closing the tmux session, never touche
   into PROGRESS's Now at the stated priority) and empties it.
 - **Make something unforgettable** with an inbox item that says to remember it in MEMORY.md,
   or edit MEMORY.md between rounds. Reserve it for fundamental concepts only.
+- **Interrupt the current round's plan** with `inbox --now "..."` when an item can't wait
+  (a wrong direction, an urgent fix): `.read` makes the round take the inbox in at its next
+  step and adjust what is left of the round. Without `--now`, items wait for the next round.
 - **Give priorities explicitly** in the inbox ("top priority, before anything else", "next
   Track B batch").
 - **Answer questions** the rounds leave under "Questions" in PROGRESS through the inbox; a
