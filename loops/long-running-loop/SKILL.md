@@ -78,6 +78,7 @@ first round will see.
 L=/path/to/skills/loops/long-running-loop/loop.sh   # or an alias
 $L -d .loop start             # start in the background (survives the terminal)
 $L -d .loop tmux              # watch: transcript | loop log / commits by round
+$L -d .loop tmux --kill       # close that tmux session (the loop keeps running)
 $L -d .loop status            # running or not, last rounds, cost
 $L -d .loop inbox "From now on, ..."   # steer the next round
 $L -d .loop stop              # stop after the current round (clean)
@@ -105,7 +106,7 @@ them off.
 | `follow` | Live view: the loop log in colour and, under the running round, its last events (`FOLLOW_LINES=0` for the log only). |
 | `watch` | Streams the loop log's new lines (bold magenta) and the running round's transcript: thinking (grey), messages (green), tool calls (yellow, input in cyan, `(bg)` when backgrounded), results with their duration and first lines (dim, errors in red), subagents marked `[sub]`. Switches to each new round's session by itself, skipping other Claude sessions in the same folder. `WATCH_LINES` sets the history shown at start, `WATCH_THINKING=0` hides thinking. |
 | `commits [-r N] [-n N] [--once]` | The work tree's commits grouped by round (from the loop log), oldest first, one per line: `<sha> 2h ago (<files>f/+<added>/-<removed>) <message>`. |
-| `tmux` | A tmux session: `watch` on the left, `follow` (log only) top right, `commits -r 3` bottom right. Reattaches if it exists. Only displays: it never starts or stops the loop. |
+| `tmux` | A tmux session: `watch` on the left, `follow` (log only) top right, `commits -r 3` bottom right. Reattaches if it exists. `tmux --kill` (or `-k`) closes the session. Only displays: it never starts or stops the loop. |
 | `inbox [--now] [TEXT]` | Appends a dated bullet to INBOX.md, or opens it in `$EDITOR`. `--now` also creates `.read`, so the running round reads the inbox at its next step. |
 | `cleanup` | Runs CLEANUP.md now, for the last round (refuses while the loop runs). |
 | `prompt [N]` | Prints the prompt round N gets. |

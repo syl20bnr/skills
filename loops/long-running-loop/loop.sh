@@ -27,7 +27,8 @@
 #   watch             stream the loop log and the running round's transcript in colour
 #   commits [-r N] [-n N] [--once]
 #                     the work tree's commits, grouped by round, refreshing
-#   tmux              a tmux session with watch, follow and commits in three panes
+#   tmux [--kill]     a tmux session with watch, follow and commits in three panes
+#                     (--kill: close that session; the loop keeps running)
 #   inbox [--now] [TEXT]
 #                     append a dated instruction to INBOX.md (no TEXT: open $EDITOR);
 #                     --now: also create .read so the running round reads it now
@@ -697,6 +698,17 @@ commits_view() {
 tmux_view() {
   local main side below me
   command -v tmux >/dev/null || die "tmux is not installed (brew install tmux)."
+  case "${1:-}" in
+    "") ;;
+    -k|--kill)
+      if tmux has-session -t "=$TMUX_SESSION" 2>/dev/null; then
+        tmux kill-session -t "=$TMUX_SESSION" && echo "Closed the tmux session $TMUX_SESSION (the loop is untouched)."
+      else
+        echo "No tmux session $TMUX_SESSION."
+      fi
+      return ;;
+    *) die "tmux: unknown argument $1 (try --kill)." ;;
+  esac
   me="$(printf '%q' "$SELF") -d $(printf '%q' "$LOOP_DIR")"
   if ! tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
     main="$(tmux new-session -d -s "$TMUX_SESSION" -c "$WORKDIR" \
@@ -737,7 +749,7 @@ case "$CMD" in
   follow) follow_view ;;
   watch) watch_view ;;
   commits) commits_view "$@" ;;
-  tmux) tmux_view ;;
+  tmux) tmux_view "$@" ;;
   inbox)
     now=0; [ "${1:-}" = --now ] && { now=1; shift; }
     [ -f "$INBOX" ] || printf '# Inbox\n' > "$INBOX"
