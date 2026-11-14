@@ -1,6 +1,6 @@
 ---
 name: long-running-loop
-description: Run a long, multi-session piece of work with Claude Code as a loop of fresh, bounded rounds driven by loop.sh (MEMORY.md, PLAN.md, PROGRESS.md, PROMPT.md, INBOX.md, CLEANUP.md, detached runner, live and tmux views). Use when setting up such a loop for a new topic, writing its plan, starting, monitoring, steering or troubleshooting it.
+description: Run a long, multi-session piece of work with Claude Code as a loop of fresh, bounded rounds driven by loop.sh (MEMORY.md, PLAN.md, PROGRESS.md, PROMPT.md, INBOX.md, CLEANUP.md, detached runner, live and tmux views). Use when setting up such a loop for a new topic, writing its plan, starting, monitoring, showing its progress as an image, steering or troubleshooting it.
 ---
 
 # Long-running loop
@@ -131,6 +131,15 @@ The views only read: Ctrl-C in a view, or closing the tmux session, never touche
   round never waits for an answer and continues with independent work.
 - **Change settings** in `loop.conf`, then restart (`stop`, wait for "Stopped on request",
   `start`). A running loop keeps the code and settings it started with.
+
+## Showing progress
+
+When the user asks where a loop stands ("show me the progress", "where are we?"), draw it:
+a vertical timeline of the PLAN items with their state and rounds, the checkpoints, the
+cost so far, and the current item in a card with what is done and what is left. Follow
+[progress-image.md](progress-image.md) (where each fact comes from, the rows, the layout,
+light and dark colours) and start from
+[assets/progress-example.svg](assets/progress-example.svg).
 
 ## The round protocol
 
