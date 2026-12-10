@@ -121,5 +121,5 @@ Its transcript is in `state/logs/cleanup-NNN.json` and its cost counts toward th
 
 Each round ends with `ROUND: CONTINUE`, `CHECKPOINT`, `BLOCKED <reason>` or `DONE`. The
 driver starts the next round on `CONTINUE` and stops (with a notification) on the others.
-It also stops on `MAX_ROUNDS`, `MAX_COST`, rounds without a commit or repeated failures, and
+It also stops on `MAX_ROUNDS`, `MAX_COST` or repeated failures, and
 it waits out usage limits and API hiccups instead of counting them as failures.

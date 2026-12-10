@@ -184,7 +184,6 @@ $SUBAGENT_MODEL = Setting SUBAGENT_MODEL 'sonnet'
 $PERMISSION_MODE = Setting PERMISSION_MODE 'auto'
 $MAX_ROUNDS = [int](Setting MAX_ROUNDS 30)
 $MAX_TURNS = [int](Setting MAX_TURNS 500)
-$STALL_ROUNDS = [int](Setting STALL_ROUNDS 2)
 $MAX_FAILURES = [int](Setting MAX_FAILURES 3)
 $MAX_COST = Setting MAX_COST
 $LIMIT_WAIT = [int](Setting LIMIT_WAIT 1800)
@@ -507,7 +506,7 @@ function Start-Loop {
 
   $script:TotalCost = 0.0
   $script:EndedCleanly = $false
-  $stalls = 0; $failures = 0; $rounds = 0
+  $failures = 0; $rounds = 0
   try {
     Say "Loop started in $WORKDIR ($MODEL, effort $EFFORT, at most $MAX_ROUNDS rounds)."
     while ($rounds -lt $MAX_ROUNDS) {
@@ -567,8 +566,6 @@ function Start-Loop {
         $failures++
         if ($failures -ge $MAX_FAILURES) { Say "$MAX_FAILURES failed rounds in a row; see $LOGS."; Stop-Loop 4 }
       } else { $failures = 0 }
-      if ($commits -eq 0) { $stalls++ } else { $stalls = 0 }
-      if ($stalls -ge $STALL_ROUNDS) { Say "$STALL_ROUNDS rounds without a commit; stopping for a look."; Stop-Loop 5 }
       if ($MAX_COST -and $script:TotalCost -ge [double]::Parse($MAX_COST, $INV)) {
         Say "Reached MAX_COST (`$$(Format-Money $script:TotalCost))."; Stop-Loop 6
       }
@@ -885,7 +882,7 @@ switch ($CMD) {
   'prompt' { [Console]::Out.Write((Get-RenderedPrompt $(if ($CMD_ARGS.Count) { $CMD_ARGS[0] } else { 'N' }))) }
   'config' {
     foreach ($v in 'LOOP_DIR', 'WORKDIR', 'NAME', 'STATE_DIR', 'SCRATCH', 'CLAUDE_BIN', 'MODEL', 'EFFORT', 'SUBAGENT_MODEL',
-      'PERMISSION_MODE', 'MAX_ROUNDS', 'MAX_TURNS', 'STALL_ROUNDS', 'MAX_FAILURES', 'MAX_COST', 'LIMIT_WAIT',
+      'PERMISSION_MODE', 'MAX_ROUNDS', 'MAX_TURNS', 'MAX_FAILURES', 'MAX_COST', 'LIMIT_WAIT',
       'TRANSIENT_WAIT', 'CLASSIFIER_WAIT', 'CLEANUP_ENABLED', 'CLEANUP_MODEL', 'CLEANUP_TURNS', 'ADD_DIRS', 'EXPORT_ENV',
       'EXTRA_ARGS', 'GIT_NAME', 'GIT_EMAIL', 'NOTIFY', 'KEEP_AWAKE', 'COLOR', 'FOLLOW_LINES', 'FOLLOW_WIDTH', 'WATCH_LINES',
       'WATCH_THINKING', 'COMMIT_ROUNDS', 'COMMIT_COUNT', 'EVERY', 'BASH_DEFAULT_TIMEOUT_MS', 'BASH_MAX_TIMEOUT_MS', 'PROJECT_DIR') {

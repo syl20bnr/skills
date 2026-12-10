@@ -155,8 +155,8 @@ Every round ends with exactly one status line, the last line of its output:
 After a round that printed its status line, the driver runs the CLEANUP.md session and logs
 its `CLEANUP:` line; a round without one keeps its leftovers for a look.
 
-The driver also stops on: the stop file, `MAX_ROUNDS` rounds in this run, `STALL_ROUNDS`
-rounds in a row without a commit, `MAX_FAILURES` failed sessions in a row, `MAX_COST`.
+The driver also stops on: the stop file, `MAX_ROUNDS` rounds in this run, `MAX_FAILURES` failed sessions
+in a row, `MAX_COST`. Rounds without a commit never stop it: a round may only measure or probe.
 
 It waits and retries, without counting a round, when the session reports a usage limit
 (until the reset time when the CLI gives one, else `LIMIT_WAIT`), when auto mode's

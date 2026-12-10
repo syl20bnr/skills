@@ -122,7 +122,6 @@ SUBAGENT_MODEL="${SUBAGENT_MODEL:-sonnet}"
 PERMISSION_MODE="${PERMISSION_MODE:-auto}"
 MAX_ROUNDS="${MAX_ROUNDS:-30}"
 MAX_TURNS="${MAX_TURNS:-500}"
-STALL_ROUNDS="${STALL_ROUNDS:-2}"
 MAX_FAILURES="${MAX_FAILURES:-3}"
 MAX_COST="${MAX_COST:-}"
 LIMIT_WAIT="${LIMIT_WAIT:-1800}"
@@ -368,7 +367,7 @@ run_loop() {
   # shellcheck disable=SC2206
   local extra=($EXTRA_ARGS)
 
-  local total_cost=0 stalls=0 failures=0 rounds=0 n log before code result status
+  local total_cost=0 failures=0 rounds=0 n log before code result status
   local is_error cost turns commits text errors reset now wait_s slept
   say "Loop started in $WORKDIR ($MODEL, effort $EFFORT, at most $MAX_ROUNDS rounds)."
   while [ "$rounds" -lt "$MAX_ROUNDS" ]; do
@@ -429,8 +428,6 @@ run_loop() {
     else
       failures=0
     fi
-    if [ "$commits" -eq 0 ]; then stalls=$((stalls + 1)); else stalls=0; fi
-    [ "$stalls" -ge "$STALL_ROUNDS" ] && { say "$STALL_ROUNDS rounds without a commit; stopping for a look."; exit 5; }
     if [ -n "$MAX_COST" ] && awk -v t="$total_cost" -v m="$MAX_COST" 'BEGIN { exit !(t >= m) }'; then
       say "Reached MAX_COST (\$$total_cost)."; exit 6
     fi
@@ -773,7 +770,7 @@ case "$CMD" in
   prompt) render_prompt "${1:-N}" ;;
   config)
     for v in LOOP_DIR WORKDIR NAME STATE_DIR SCRATCH CLAUDE_BIN MODEL EFFORT SUBAGENT_MODEL \
-             PERMISSION_MODE MAX_ROUNDS MAX_TURNS STALL_ROUNDS MAX_FAILURES MAX_COST LIMIT_WAIT \
+             PERMISSION_MODE MAX_ROUNDS MAX_TURNS MAX_FAILURES MAX_COST LIMIT_WAIT \
              TRANSIENT_WAIT CLASSIFIER_WAIT CLEANUP_ENABLED CLEANUP_MODEL CLEANUP_TURNS ADD_DIRS EXPORT_ENV EXTRA_ARGS GIT_NAME GIT_EMAIL NOTIFY \
              KEEP_AWAKE TMUX_SESSION FOLLOW_LINES FOLLOW_WIDTH WATCH_LINES WATCH_THINKING \
              COMMIT_ROUNDS COMMIT_COUNT EVERY BASH_DEFAULT_TIMEOUT_MS BASH_MAX_TIMEOUT_MS PROJECT_DIR; do
