@@ -21,7 +21,8 @@
 #   init              create LOOP_DIR with the six files, loop.conf and state/
 #   run               run the loop in this terminal (Ctrl-C kills the current round)
 #   start             start the loop in the background, detached from the terminal
-#   stop [--now]      stop after the current round (--now: kill the round too)
+#   stop [--now]      stop after the current round (--now: kill the loop and its round
+#                     at once, their whole process tree, escalating to SIGKILL)
 #   status            running or not, the last rounds, cost
 #   follow            live view: the loop log in colour and the round's last events
 #   watch             stream the loop log and the running round's transcript in colour
@@ -147,6 +148,10 @@ COMMIT_COUNT="${COMMIT_COUNT:-40}"
 EVERY="${EVERY:-2}"
 BASH_DEFAULT_TIMEOUT_MS="${BASH_DEFAULT_TIMEOUT_MS:-3600000}"
 BASH_MAX_TIMEOUT_MS="${BASH_MAX_TIMEOUT_MS:-7200000}"
+# A round that writes nothing (transcript, subagents, logs) for this many seconds
+# is hung and gets killed. The default leaves room for the longest Bash command a
+# round may run (BASH_MAX_TIMEOUT_MS) plus 15 minutes; 0 turns the watchdog off.
+ROUND_IDLE_LIMIT="${ROUND_IDLE_LIMIT:-$(( BASH_MAX_TIMEOUT_MS / 1000 + 900 ))}"
 
 MEMORY="$LOOP_DIR/MEMORY.md"
 PLAN="$LOOP_DIR/PLAN.md"
@@ -342,7 +347,7 @@ run_loop() {
   rm -f "$STOP_FILE"
 
   child=""
-  cleanup() { [ -n "$child" ] && kill "$child" 2>/dev/null; rm -f "$LOCK"; }
+  cleanup() { [ -n "$child" ] && kill_tree_hard "$child"; rm -f "$LOCK" "$STATE_DIR/round.mark"; }
   trap 'say "Loop interrupted."; cleanup; exit 130' INT TERM HUP
   trap cleanup EXIT
 
@@ -382,7 +387,7 @@ run_loop() {
         --name "$NAME round $n" ${extra[@]+"${extra[@]}"}
     ) > "$log" 2> "${log%.json}.stderr" &
     child=$!
-    wait "$child"; code=$?; child=""
+    wait_round "$child" "$n"; code=$?; child=""
 
     result="$(jq -r '.result // empty' "$log" 2>/dev/null)"
     is_error="$(jq -r '.is_error // false' "$log" 2>/dev/null)"
@@ -529,10 +534,46 @@ foreach (inputs | fromjson? | select(.type == "assistant" or .type == "user")) a
 # Ctrl-C, and their tails would outlive the view). Parents go first, so no
 # subshell lives to report its children as terminated.
 kill_tree() {
-  local children child
+  local sig="${2:-TERM}" children child
   children="$(pgrep -P "$1")"
-  kill "$1" 2>/dev/null
-  for child in $children; do kill_tree "$child"; done
+  kill -"$sig" "$1" 2>/dev/null
+  for child in $children; do kill_tree "$child" "$sig"; done
+}
+
+# Stops a process tree: SIGTERM, up to 10 s to exit, then SIGKILL for what is
+# left. Returns 0 once the root is gone.
+kill_tree_hard() {
+  local i
+  kill_tree "$1" TERM
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$1" 2>/dev/null || return 0; sleep 1; done
+  kill_tree "$1" KILL
+  sleep 1
+  ! kill -0 "$1" 2>/dev/null
+}
+
+# Waits for a round's session and returns its exit code. While it runs, checks
+# every 30 s that it still writes something (its transcript or a subagent's in
+# PROJECT_DIR, its log files); after ROUND_IDLE_LIMIT seconds of silence it is
+# hung (a stalled connection, a wedged tool), so the whole tree is killed and the
+# round ends like a failed one. The short sleeps keep INT/TERM traps responsive.
+wait_round() {
+  local pid="$1" n="$2" mark="$STATE_DIR/round.mark" idle=0 s
+  touch "$mark"
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 30 & s=$!; wait "$s" 2>/dev/null
+    kill -0 "$pid" 2>/dev/null || break
+    if [ -n "$(find "$PROJECT_DIR" "$LOGS" -type f -newer "$mark" 2>/dev/null | head -n 1)" ]; then
+      idle=0; touch "$mark"
+    else
+      idle=$((idle + 30))
+      if [ "$ROUND_IDLE_LIMIT" -gt 0 ] 2>/dev/null && [ "$idle" -ge "$ROUND_IDLE_LIMIT" ]; then
+        say "Round $n wrote nothing for $(( (idle + 59) / 60 )) min: hung, killing it."
+        kill_tree_hard "$pid"
+        break
+      fi
+    fi
+  done
+  wait "$pid" 2>/dev/null
 }
 
 # Streams the loop in real time: the loop log's new lines in bold magenta and
@@ -736,8 +777,19 @@ case "$CMD" in
     fi ;;
   stop)
     if [ "${1:-}" = --now ]; then
-      if pid="$(running_pid)"; then kill -TERM "$pid" && echo "Stopped the loop and its round (pid $pid)."
-      else echo "Not running."; fi
+      if pid="$(running_pid)"; then
+        # The whole tree at once: a TERM to the loop alone waits on its trap, and a
+        # hung round may never let it run.
+        if kill_tree_hard "$pid"; then
+          rm -f "$LOCK" "$STATE_DIR/round.mark"
+          tail -n 1 "$SUMMARY" | grep -q 'Loop interrupted' || say "Loop interrupted."
+          echo "Stopped the loop and its round (pid $pid)."
+        else
+          die "pid $pid survived SIGKILL; check it with: ps -o pid,stat,command -p $pid"
+        fi
+      else
+        [ -f "$LOCK" ] && rm -f "$LOCK" && echo "Not running (removed a stale lock)." || echo "Not running."
+      fi
     else
       touch "$STOP_FILE"
       echo "${MAGENTA}The loop stops after the current round${RST} (rm $STOP_FILE to cancel)."
@@ -771,7 +823,7 @@ case "$CMD" in
   config)
     for v in LOOP_DIR WORKDIR NAME STATE_DIR SCRATCH CLAUDE_BIN MODEL EFFORT SUBAGENT_MODEL \
              PERMISSION_MODE MAX_ROUNDS MAX_TURNS MAX_FAILURES MAX_COST LIMIT_WAIT \
-             TRANSIENT_WAIT CLASSIFIER_WAIT CLEANUP_ENABLED CLEANUP_MODEL CLEANUP_TURNS ADD_DIRS EXPORT_ENV EXTRA_ARGS GIT_NAME GIT_EMAIL NOTIFY \
+             TRANSIENT_WAIT CLASSIFIER_WAIT ROUND_IDLE_LIMIT CLEANUP_ENABLED CLEANUP_MODEL CLEANUP_TURNS ADD_DIRS EXPORT_ENV EXTRA_ARGS GIT_NAME GIT_EMAIL NOTIFY \
              KEEP_AWAKE TMUX_SESSION FOLLOW_LINES FOLLOW_WIDTH WATCH_LINES WATCH_THINKING \
              COMMIT_ROUNDS COMMIT_COUNT EVERY BASH_DEFAULT_TIMEOUT_MS BASH_MAX_TIMEOUT_MS PROJECT_DIR; do
       printf '%-24s %s\n' "$v" "${!v}"

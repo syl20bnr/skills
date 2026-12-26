@@ -85,7 +85,7 @@ The templates for all of them are in [`templates/`](templates).
 |---|---|
 | `init` | Create the loop directory from the templates (keeps existing files). |
 | `run` / `start` | Run the loop in this terminal, or in the background. |
-| `stop [--now]` | Stop after the current round, or kill it now. |
+| `stop [--now]` | Stop after the current round, or kill the loop and its round now. |
 | `status` | Running or not, the last rounds, cost. |
 | `inbox [--now] [TEXT]` | Append a dated instruction to `INBOX.md` (no text: open `$EDITOR`); `--now` also creates `.read` so the running round reads it right away. |
 | `follow` / `watch` | Live views: the loop log with the round's last events, or the round's full transcript in colour. |

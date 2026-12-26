@@ -101,7 +101,7 @@ them off.
 | `init` | Creates the loop directory from the templates (keeps existing files). |
 | `run` | Runs the loop in this terminal. Ctrl-C kills the current round too. |
 | `start` | Starts the loop in the background with `nohup`; refuses to start a second one. |
-| `stop [--now]` | Stops after the current round; `--now` kills the round. |
+| `stop [--now]` | Stops after the current round; `--now` kills the loop and its round at once (the whole process tree, SIGKILL if SIGTERM isn't enough) and clears the lock. |
 | `status` | Running or not, stop requested, the last 15 log lines in colour. |
 | `follow` | Live view: the loop log in colour and, under the running round, its last events (`FOLLOW_LINES=0` for the log only). |
 | `watch` | Streams the loop log's new lines (bold magenta) and the running round's transcript: thinking (grey), messages (green), tool calls (yellow, input in cyan, `(bg)` when backgrounded), results with their duration and first lines (dim, errors in red), subagents marked `[sub]`. Switches to each new round's session by itself, skipping other Claude sessions in the same folder. `WATCH_LINES` sets the history shown at start, `WATCH_THINKING=0` hides thinking. |
@@ -158,6 +158,12 @@ its `CLEANUP:` line; a round without one keeps its leftovers for a look.
 The driver also stops on: the stop file, `MAX_ROUNDS` rounds in this run, `MAX_FAILURES` failed sessions
 in a row, `MAX_COST`. Rounds without a commit never stop it: a round may only measure or probe.
 
+A watchdog kills a hung round: one that writes nothing (its transcript, a subagent's, its
+logs) for `ROUND_IDLE_LIMIT` seconds, by default the longest allowed Bash command
+(`BASH_MAX_TIMEOUT_MS`) plus 15 minutes. The killed round counts as a failed one and the next
+round starts; without the watchdog, a stalled session (a dropped connection, a wedged tool)
+kept a loop waiting for a day.
+
 It waits and retries, without counting a round, when the session reports a usage limit
 (until the reset time when the CLI gives one, else `LIMIT_WAIT`), when auto mode's
 server-side safety check is unavailable (`CLASSIFIER_WAIT`), and on an overloaded or 5xx API
@@ -205,7 +211,9 @@ already encode them.
 - **"`follow` doesn't start the loop":** it doesn't; only `run` and `start` do.
 - **Nothing happens after a checkpoint:** by design. Review PROGRESS, then `start` again.
 - **"The loop is already running" but nothing moves:** `status` shows the pid; `stop --now`
-  if it is stuck. A stale lock (dead pid) is ignored automatically.
+  kills the whole tree (a plain `stop` waits for a round that may never end), then `start`.
+  The watchdog (`ROUND_IDLE_LIMIT`) does this by itself after a silent spell. A stale lock
+  (dead pid) is ignored automatically, and `stop --now` removes it.
 - **A round ended with "no status line":** read its `state/logs/round-NNN.json` (`.result`,
   `.errors`, `.subtype`). The next round recovers its uncommitted work.
 - **Views show no events:** transcripts live in `~/.claude/projects/<work tree path with
