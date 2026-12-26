@@ -3,13 +3,16 @@
 # counterpart of install.sh: links are directory junctions, which need no admin rights.
 # Existing links are updated; a real directory with the same name is left alone.
 #
-# Usage: .\install.ps1 [-DryRun]
+# Usage: .\install.ps1 [-Codex] [-DryRun]
 # Env: CLAUDE_SKILLS_DIR (default ~\.claude\skills)
-param([switch]$DryRun)
+param([switch]$DryRun, [switch]$Codex)
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$dest = if ($env:CLAUDE_SKILLS_DIR) { $env:CLAUDE_SKILLS_DIR } else { Join-Path $HOME '.claude\skills' }
+$dest = if ($Codex) {
+  $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+  Join-Path $codexHome 'skills'
+} elseif ($env:CLAUDE_SKILLS_DIR) { $env:CLAUDE_SKILLS_DIR } else { Join-Path $HOME '.claude\skills' }
 if (-not $DryRun) { New-Item -ItemType Directory -Force -Path $dest | Out-Null }
 
 $skills = Get-ChildItem -LiteralPath $root -Directory | Where-Object Name -ne '.git' |
@@ -30,6 +33,7 @@ foreach ($dir in $skills) {
   if ($existing -and -not $existing.LinkType) { "skipped ${name}: $target exists and isn't a link"; continue }
   if ($DryRun) {
     "would: link $target -> $($dir.FullName)"
+    continue
   } else {
     if ($existing) { $existing.Delete() }  # removes the link only, never its target
     New-Item -ItemType Junction -Path $target -Target $dir.FullName | Out-Null

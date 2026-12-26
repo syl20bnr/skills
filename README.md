@@ -5,7 +5,7 @@
 <h1 align="center">skills</h1>
 
 <p align="center">
-  Sylvain's skills for Claude Code: instructions, scripts and templates that Claude loads
+  Sylvain's skills for Codex and Claude Code, with scripts and templates that load
   when a task calls for them.
 </p>
 
@@ -16,11 +16,16 @@
 ### Loops
 
 - [**long-running-loop**](loops/long-running-loop): runs days-long work as a loop of fresh,
-  bounded Claude Code rounds driven by `loop.sh`, steered through an inbox and watched live.
+  bounded Codex, Claude Code or Antigravity rounds, steered through an inbox and watched live.
 
 ## Install
 
-Clone the repository and link every skill into `~/.claude/skills`:
+Run `./install.sh --codex` or `.\install.ps1 -Codex` from the clone for Codex.
+This links the skills into `$CODEX_HOME/skills` (default `~/.codex/skills`).
+Open a new Codex session and ask `$long-running-loop` to set up a Codex loop.
+The scripts also run directly with Antigravity using `init agy`.
+
+For Claude Code, link the skills into `~/.claude/skills`:
 
 ```sh
 git clone https://github.com/syl20bnr/skills.git
@@ -45,7 +50,7 @@ place. Run `./install.sh` again after adding, renaming or moving a skill. Set
 
 ## Usage
 
-Claude Code picks a skill by itself when a request matches its description, for example
+Codex or Claude Code picks a skill by itself when a request matches its description, for example
 "set up a long-running loop to port this app". You can also name it: "use the
 long-running-loop skill". Each skill's README explains what it does and how to use it.
 

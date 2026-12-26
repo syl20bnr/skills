@@ -3,14 +3,20 @@
 # ~/.claude/skills/<name>, <name> being the `name:` of its front matter.
 # Existing links are updated; a real directory with the same name is left alone.
 #
-# Usage: ./install.sh [--dry-run]
+# Usage: ./install.sh [--codex] [--dry-run]
 # Env: CLAUDE_SKILLS_DIR (default ~/.claude/skills)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 DEST="${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}"
 DRY=0
-[ "${1:-}" = "--dry-run" ] && DRY=1
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY=1 ;;
+    --codex) DEST="${CODEX_HOME:-$HOME/.codex}/skills" ;;
+    *) echo "Usage: ./install.sh [--codex] [--dry-run]" >&2; exit 2 ;;
+  esac
+done
 
 run() { if [ "$DRY" = 1 ]; then echo "would: $*"; else "$@"; fi; }
 
@@ -25,5 +31,5 @@ find "$ROOT" -mindepth 3 -maxdepth 3 -name SKILL.md -not -path '*/.git/*' | sort
     continue
   fi
   run ln -sfn "$dir" "$target"
-  echo "linked  $name -> ${dir#"$ROOT"/}"
+  [ "$DRY" = 1 ] || echo "linked  $name -> ${dir#"$ROOT"/}"
 done
