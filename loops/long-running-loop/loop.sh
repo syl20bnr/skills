@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# long-running-loop: runs a long task as a loop of fresh Claude Code sessions.
+# long-running-loop: runs a long task as a loop of fresh Claude Code, Codex or Antigravity sessions.
 #
-# Each round is a new, non-interactive `claude -p` session with an empty context.
+# Each round is a new, non-interactive agent session with an empty context.
 # It reads the loop's files, does one bounded batch of work, commits, records what
 # it did and ends with a status line; then the next round starts. No session ever
 # carries a huge context, and the plan survives crashes, limits and restarts.
@@ -18,7 +18,7 @@
 #
 # Usage: loop.sh [-d LOOP_DIR] COMMAND [ARGS]
 #
-#   init              create LOOP_DIR with the six files, loop.conf and state/
+#   init [PROVIDER]   create a loop for claude (default), codex or agy
 #   run               run the loop in this terminal (Ctrl-C kills the current round)
 #   start             start the loop in the background, detached from the terminal
 #   stop [--now]      stop after the current round (--now: kill the loop and its round
@@ -39,7 +39,7 @@
 #
 # Settings: LOOP_DIR/loop.conf (shell assignments), overridden by the environment.
 # `loop.sh config` lists them all with their values; `init` writes a commented
-# loop.conf. Requires bash 3.2+ (macOS's), git, jq and the claude CLI; tmux for `tmux`.
+# loop.conf. Requires bash 3.2+ (macOS's), git, jq and the selected agent CLI; tmux for `tmux`.
 set -uo pipefail
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
@@ -77,13 +77,17 @@ die() { printf '%s%s%s\n' "$RED" "$*" "$RST" >&2; exit 1; }
 # ---------------------------------------------------------------- init
 
 if [ "$CMD" = init ]; then
+  [ "$#" -le 1 ] || die "Usage: init [claude|codex|agy]"
+  case "${1:-claude}" in claude|codex|agy) ;; *) die "Usage: init [claude|codex|agy]" ;; esac
   [ -d "$TEMPLATES" ] || die "Templates not found in $TEMPLATES."
   mkdir -p "$LOOP_DIR/state"
   for f in MEMORY.md PLAN.md PROGRESS.md PROMPT.md INBOX.md CLEANUP.md loop.conf; do
     if [ -e "$LOOP_DIR/$f" ]; then
       echo "kept     $LOOP_DIR/$f"
     else
-      cp "$TEMPLATES/$f" "$LOOP_DIR/$f" && echo "created  $LOOP_DIR/$f"
+      cp "$TEMPLATES/$f" "$LOOP_DIR/$f" || exit 1
+      if [ "$f" = loop.conf ]; then printf '\nPROVIDER=%s\n' "${1:-claude}" >> "$LOOP_DIR/$f"; fi
+      echo "created  $LOOP_DIR/$f"
     fi
   done
   [ -e "$LOOP_DIR/.gitignore" ] || printf 'state/\n.read\n' > "$LOOP_DIR/.gitignore"
@@ -93,7 +97,7 @@ Next:
   0. Write in MEMORY.md only the few fundamental concepts no round may ever forget
      (or leave it empty); everything else goes in PLAN.md.
   1. Write PLAN.md (the goal, rules, gates and checklists) and the first "Now" items
-     of PROGRESS.md. Ask Claude to draft them from your brief if you like.
+     of PROGRESS.md. Ask your agent to draft them from your brief if you like.
   2. List in CLEANUP.md what every round must clean up at its end (or delete it).
   3. Adjust loop.conf (model, effort, limits, extra directories, environment).
   4. Commit the loop directory, then: $(basename "$SELF") -d $LOOP_DIR start
@@ -117,7 +121,17 @@ NAME="${NAME:-$(basename "$WORKDIR")}"
 STATE_DIR="${STATE_DIR:-$LOOP_DIR/state}"
 SCRATCH="${SCRATCH:-$STATE_DIR/scratch}"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
-MODEL="${MODEL:-claude-opus-5-5}"
+PROVIDER="${PROVIDER:-claude}"
+CODEX_BIN="${CODEX_BIN:-codex}"
+CODEX_AUTO_REVIEW="${CODEX_AUTO_REVIEW:-0}"
+AGY_BIN="${AGY_BIN:-agy}"
+case "$PROVIDER" in
+  claude) agent_bin="$CLAUDE_BIN"; MODEL="${MODEL:-claude-opus-5-5}"; CLEANUP_MODEL="${CLEANUP_MODEL:-claude-sonnet-5-5}" ;;
+  codex) agent_bin="$CODEX_BIN" ;;
+  agy) agent_bin="$AGY_BIN" ;;
+  *) die "Unknown PROVIDER '$PROVIDER'. Choose claude, codex or agy." ;;
+esac
+MODEL="${MODEL:-}"
 EFFORT="${EFFORT:-high}"
 SUBAGENT_MODEL="${SUBAGENT_MODEL:-sonnet}"
 PERMISSION_MODE="${PERMISSION_MODE:-auto}"
@@ -129,7 +143,7 @@ LIMIT_WAIT="${LIMIT_WAIT:-1800}"
 TRANSIENT_WAIT="${TRANSIENT_WAIT:-300}"
 CLASSIFIER_WAIT="${CLASSIFIER_WAIT:-600}"
 CLEANUP_ENABLED="${CLEANUP_ENABLED:-1}"
-CLEANUP_MODEL="${CLEANUP_MODEL:-claude-sonnet-5-5}"
+CLEANUP_MODEL="${CLEANUP_MODEL:-$MODEL}"
 CLEANUP_TURNS="${CLEANUP_TURNS:-40}"
 ADD_DIRS="${ADD_DIRS:-}"
 EXPORT_ENV="${EXPORT_ENV:-}"
@@ -170,6 +184,13 @@ touch "$SUMMARY"
 # Claude Code keeps a project's transcripts under its path with every
 # non-alphanumeric character replaced by a dash.
 PROJECT_DIR="$HOME/.claude/projects/$(printf '%s' "$WORKDIR" | sed 's/[^A-Za-z0-9]/-/g')"
+
+[ "$PROVIDER" = claude ] || PROJECT_DIR="$LOGS"
+# Native Windows jq writes CRLF by default, which breaks status comparisons.
+case "$OSTYPE" in
+  msys*|cygwin*)
+    if command -v jq >/dev/null; then jq() { command jq -b "$@"; }; fi ;;
+esac
 
 # ---------------------------------------------------------------- helpers
 
@@ -251,6 +272,10 @@ render_prompt() {
 # records; other sessions in the same folder are skipped (the newest session
 # is the fallback).
 transcript_files() {
+  if [ "$PROVIDER" != claude ]; then
+    [ "$PROVIDER" = codex ] && ls -t "$LOGS"/round-*.jsonl 2>/dev/null | head -1
+    return
+  fi
   local main sid f
   main="$(ls -t "$PROJECT_DIR"/*.jsonl 2>/dev/null | grep -v '/agent-[^/]*\.jsonl$' | head -20 |
     while IFS= read -r f; do
@@ -269,6 +294,11 @@ transcript_files() {
 # Transcript events, one per line, sorted: key, time, kind, text.
 # The key (timestamp|uuid|index) orders and deduplicates them.
 events() {
+  if [ "$PROVIDER" = codex ]; then
+    transcript_files | while IFS= read -r f; do tail -n "${EVENT_TAIL:-400}" "$f"; done |
+      jq -rR "fromjson? | $CODEX_EVENT" | awk '{ print NR "\t--:--:--\t" $0 }'
+    return
+  fi
   local think=false
   [ "${1:-0}" = 1 ] && think=true
   transcript_files | while IFS= read -r f; do tail -n "${EVENT_TAIL:-400}" "$f"; done |
@@ -312,33 +342,81 @@ print_events() {
 
 # ---------------------------------------------------------------- run
 
+# One fresh CLI process per round or cleanup. Reserve the number before launch
+# and keep tool events separate from the final answer used for control flow.
+run_session() {
+  local n="$1" kind="$2" log="$3" stem="${3%.json}" code d prompt
+  local model="$MODEL" limit="$MAX_TURNS" file="$PROMPT"
+  local args=(--add-dir "$LOOP_DIR")
+  if [ "$kind" = cleanup ]; then
+    model="$CLEANUP_MODEL"; limit="$CLEANUP_TURNS"; file="$CLEANUP"
+  else
+    for d in $EXTRA_ARGS; do args+=("$d"); done
+  fi
+  [ -n "$model" ] && args+=(--model "$model")
+  case "$SCRATCH" in "$WORKDIR"/*) ;; *) args+=(--add-dir "$SCRATCH") ;; esac
+  for d in $ADD_DIRS; do args+=(--add-dir "$d"); done
+  prompt="$(render_prompt "$n" "$file")"
+  : > "$log" || return 1
+  case "$PROVIDER" in
+    claude)
+      args+=(--permission-mode "$PERMISSION_MODE" --output-format json --name "$NAME $kind $n")
+      [ "$kind" = cleanup ] || args+=(--effort "$EFFORT")
+      [ "$limit" -gt 0 ] && args+=(--max-turns "$limit")
+      (cd "$WORKDIR" && exec "$agent_bin" -p "$prompt" "${args[@]}") > "$log" 2> "$stem.stderr" < /dev/null & ;;
+    codex)
+      : > "$stem.txt" || return 1
+      if [ "$CODEX_AUTO_REVIEW" = 1 ]; then args+=(--approve-for-me)
+      else args+=(--sandbox workspace-write); fi
+      (cd "$WORKDIR" && exec "$agent_bin" exec --json -o "$stem.txt" \
+        -c "model_reasoning_effort=$EFFORT" "${args[@]}" -) <<< "$prompt" > "$stem.jsonl" 2> "$stem.stderr" & ;;
+    agy)
+      (cd "$WORKDIR" && exec "$agent_bin" --print "$prompt" --output-format json \
+        --effort "$EFFORT" "${args[@]}") > "$stem.jsonl" 2> "$stem.stderr" < /dev/null & ;;
+  esac
+  child=$!
+  if [ "$kind" = round ]; then wait_round "$child" "$n"; else wait "$child"; fi
+  code=$?; child=""
+  case "$PROVIDER" in
+    codex)
+      jq -nR --argjson code "$code" --rawfile result "$stem.txt" '
+        reduce (inputs | fromjson?) as $e
+          ({provider:"codex", result:$result, is_error:($code != 0), errors:[]};
+           if $e.type == "turn.completed" then .usage = $e.usage
+           elif $e.type == "turn.failed" then .is_error = true | .errors += [$e.error.message]
+           elif $e.type == "error" then .errors += [$e.message]
+           else . end)' "$stem.jsonl" > "$log" || return 1 ;;
+    agy)
+      jq --argjson code "$code" '{provider:"agy", result:.response, usage, num_turns,
+        is_error:($code != 0 or .status != "SUCCESS" or ((.error // "") != "")),
+        errors:[.error // empty]}' "$stem.jsonl" > "$log" || return 1 ;;
+  esac
+  return "$code"
+}
+
 # After a round that ended with its status line, a short session follows
 # CLEANUP.md to remove what the round left behind (processes, temp files, stale
 # build outputs) and reports one `CLEANUP:` line, which goes to the loop log. A
 # round that died or was interrupted keeps its leftovers, for a look.
 cleanup_round() {
-  local n="$1" log out code cost d
+  local n="$1" log out code cost
   [ "$CLEANUP_ENABLED" = 1 ] && [ -f "$CLEANUP" ] || return 0
   log="$(printf '%s/cleanup-%03d.json' "$LOGS" "$n")"
-  local cargs=(--model "$CLEANUP_MODEL" --permission-mode "$PERMISSION_MODE"
-               --output-format json --max-turns "$CLEANUP_TURNS" --add-dir "$LOOP_DIR")
-  case "$SCRATCH" in "$WORKDIR"/*) ;; *) cargs+=(--add-dir "$SCRATCH") ;; esac
-  for d in $ADD_DIRS; do cargs+=(--add-dir "$d"); done
-  (
-    cd "$WORKDIR" || exit 1
-    exec "$CLAUDE_BIN" -p "$(render_prompt "$n" "$CLEANUP")" "${cargs[@]}" --name "$NAME cleanup $n"
-  ) > "$log" 2> "${log%.json}.stderr" < /dev/null &
-  child=$!
-  wait "$child"; code=$?; child=""
+  run_session "$n" cleanup "$log"; code=$?
   cost="$(jq -r '.total_cost_usd // 0' "$log" 2>/dev/null)"
   total_cost="$(awk -v a="${total_cost:-0}" -v b="${cost:-0}" 'BEGIN { printf "%.2f", a + b }')"
+  if [ "$code" -ne 0 ] || jq -e '.is_error' "$log" >/dev/null; then
+    say "Round $n cleanup: failed (exit $code), see $log."
+    return
+  fi
   out="$(jq -r '.result // empty' "$log" 2>/dev/null | grep -E '^CLEANUP: ' | tail -1)"
   say "Round $n cleanup: ${out:-no CLEANUP line (exit $code), see $log}."
 }
 
 run_loop() {
   local pid
-  command -v "$CLAUDE_BIN" >/dev/null || die "The claude CLI ($CLAUDE_BIN) is not on PATH."
+  command -v "$agent_bin" >/dev/null || die "The $PROVIDER CLI ($agent_bin) is not on PATH."
+  [ "$PROVIDER" = claude ] || [ -z "$MAX_COST" ] || die "MAX_COST needs Claude dollar usage. Set MAX_ROUNDS instead."
   command -v jq >/dev/null || die "jq is required (brew install jq)."
   for f in "$PLAN" "$PROGRESS" "$PROMPT"; do [ -f "$f" ] || die "Missing $f (run init)."; done
   [ -f "$INBOX" ] || printf '# Inbox\n' > "$INBOX"
@@ -353,8 +431,10 @@ run_loop() {
 
   export TMPDIR="$SCRATCH/tmp"
   export BASH_DEFAULT_TIMEOUT_MS BASH_MAX_TIMEOUT_MS
-  export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-0}"
-  export CLAUDE_CODE_SUBAGENT_MODEL="$SUBAGENT_MODEL"
+  if [ "$PROVIDER" = claude ]; then
+    export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-0}"
+    export CLAUDE_CODE_SUBAGENT_MODEL="$SUBAGENT_MODEL"
+  fi
   if [ -n "$GIT_NAME" ]; then export GIT_AUTHOR_NAME="$GIT_NAME" GIT_COMMITTER_NAME="$GIT_NAME"; fi
   if [ -n "$GIT_EMAIL" ]; then export GIT_AUTHOR_EMAIL="$GIT_EMAIL" GIT_COMMITTER_EMAIL="$GIT_EMAIL"; fi
   local kv
@@ -363,31 +443,17 @@ run_loop() {
     caffeinate -i -w $$ >/dev/null 2>&1 &
   fi
 
-  local args=(--model "$MODEL" --effort "$EFFORT" --permission-mode "$PERMISSION_MODE"
-              --output-format json --add-dir "$LOOP_DIR")
-  [ "$MAX_TURNS" -gt 0 ] 2>/dev/null && args+=(--max-turns "$MAX_TURNS")
-  case "$SCRATCH" in "$WORKDIR"/*) ;; *) args+=(--add-dir "$SCRATCH") ;; esac
-  local d
-  for d in $ADD_DIRS; do args+=(--add-dir "$d"); done
-  # shellcheck disable=SC2206
-  local extra=($EXTRA_ARGS)
-
+  local usage
   local total_cost=0 failures=0 rounds=0 n log before code result status
   local is_error cost turns commits text errors reset now wait_s slept
-  say "Loop started in $WORKDIR ($MODEL, effort $EFFORT, at most $MAX_ROUNDS rounds)."
+  say "Loop started in $WORKDIR ($PROVIDER, model ${MODEL:-default}, effort $EFFORT, at most $MAX_ROUNDS rounds)."
   while [ "$rounds" -lt "$MAX_ROUNDS" ]; do
     if [ -f "$STOP_FILE" ]; then say "Stopped on request."; rm -f "$STOP_FILE"; exit 0; fi
     n=1; while [ -e "$(printf '%s/round-%03d.json' "$LOGS" "$n")" ]; do n=$((n + 1)); done
     log="$(printf '%s/round-%03d.json' "$LOGS" "$n")"
     before="$(g rev-parse HEAD 2>/dev/null || echo none)"
     say "Round $n starting at $(g log -1 --format=%h 2>/dev/null || echo none)."
-    (
-      cd "$WORKDIR" || exit 1
-      exec "$CLAUDE_BIN" -p "$(render_prompt "$n")" "${args[@]}" \
-        --name "$NAME round $n" ${extra[@]+"${extra[@]}"}
-    ) > "$log" 2> "${log%.json}.stderr" &
-    child=$!
-    wait_round "$child" "$n"; code=$?; child=""
+    run_session "$n" round "$log"; code=$?
 
     result="$(jq -r '.result // empty' "$log" 2>/dev/null)"
     is_error="$(jq -r '.is_error // false' "$log" 2>/dev/null)"
@@ -396,15 +462,21 @@ run_loop() {
     errors="$(jq -r '.errors[]? // empty' "$log" 2>/dev/null)"
     total_cost="$(awk -v a="$total_cost" -v b="${cost:-0}" 'BEGIN { printf "%.2f", a + b }')"
     commits="$(g rev-list --count "$before"..HEAD 2>/dev/null || echo 0)"
-    status="$(printf '%s\n' "$result" | grep -E '^ROUND: ' | tail -1)"
-    say "Round $n ended: exit $code, $turns turns, \$$(printf '%.2f' "${cost:-0}") (total \$$total_cost), $commits commit(s), ${status:-no status line}."
+    status="$(printf '%s\n' "$result" | tr -d '\r' | awk 'NF {last=$0} END {print last}' | grep -E '^ROUND: (CONTINUE|CHECKPOINT|BLOCKED|DONE)( |$)')"
+    if [ "$PROVIDER" = claude ]; then
+      usage="$turns turns, \$$(printf '%.2f' "${cost:-0}") (total \$$total_cost)"
+    else
+      usage="$(jq -r 'select(.usage) | "\(.usage.input_tokens) input / \(.usage.output_tokens) output tokens"' "$log")"
+    fi
+    if [ "$code" -ne 0 ] || [ "$is_error" = true ]; then status=""; fi
+    say "Round $n ended: exit $code, ${usage:-usage unavailable}, $commits commit(s), ${status:-no status line}."
     [ -n "$status" ] && cleanup_round "$n"
 
     # Waits that don't count as a round: usage limit, lost safety classifier
     # (auto mode), transient API errors before any work.
     text="$result $errors $(tail -c 2000 "${log%.json}.stderr" 2>/dev/null)"
     wait_s=0
-    if [ -z "$status" ] && printf '%s' "$text" | grep -qiE 'usage limit|rate limit|hit your limit|limit reached|resets? (at|in)'; then
+    if [ -z "$status" ] && printf '%s' "$text" | grep -qiE 'usage limit|rate limit|too many requests|quota exceeded|hit your limit|limit reached|resets? (at|in)'; then
       reset="$(printf '%s' "$text" | grep -oE '\|[0-9]{9,}' | tr -d '|' | head -1)"
       now="$(date +%s)"
       if [ -n "$reset" ] && [ "$reset" -gt "$now" ]; then wait_s=$((reset - now + 120)); else wait_s="$LIMIT_WAIT"; fi
@@ -413,7 +485,7 @@ run_loop() {
       wait_s="$CLASSIFIER_WAIT"
       say "Auto mode's safety check is unavailable (server side); retrying in $((wait_s / 60)) min."
     elif [ -z "$status" ] && [ "$commits" -eq 0 ] && [ "${turns:-0}" -le 2 ] &&
-         printf '%s' "$text" | grep -qiE 'API Error: 5[0-9][0-9]|overloaded'; then
+         printf '%s' "$text" | grep -qiE 'API Error: 5[0-9][0-9]|overloaded|unexpected status 5[0-9][0-9]|temporarily unavailable'; then
       wait_s="$TRANSIENT_WAIT"
       say "Transient API error; retrying in $((wait_s / 60)) min."
     fi
@@ -427,7 +499,7 @@ run_loop() {
     fi
 
     rounds=$((rounds + 1))
-    if [ "$code" -ne 0 ] || [ "$is_error" = true ] || [ -z "$result" ]; then
+    if [ "$code" -ne 0 ] || [ "$is_error" = true ] || [ -z "$status" ]; then
       failures=$((failures + 1))
       [ "$failures" -ge "$MAX_FAILURES" ] && { say "$MAX_FAILURES failed rounds in a row; see $LOGS."; exit 4; }
     else
@@ -483,6 +555,12 @@ follow_view() {
     sleep "$EVERY"
   done
 }
+
+CODEX_EVENT='select(.type == "item.started" or .type == "item.completed") | .item
+  | [.type, (if .type == "command_execution" then .status + " " + .command
+             elif .type == "agent_message" then .text
+             elif .type == "error" then .message else empty end)]
+  | select(length == 2) | @tsv'
 
 # The watch view's jq program: one coloured line per transcript event, each
 # shown once (deduplicated by uuid). Thinking in dark grey, messages in green,
@@ -558,6 +636,7 @@ kill_tree_hard() {
 # round ends like a failed one. The short sleeps keep INT/TERM traps responsive.
 wait_round() {
   local pid="$1" n="$2" mark="$STATE_DIR/round.mark" idle=0 s
+  if [ "$ROUND_IDLE_LIMIT" = 0 ]; then wait "$pid"; return $?; fi
   touch "$mark"
   while kill -0 "$pid" 2>/dev/null; do
     sleep 30 & s=$!; wait "$s" 2>/dev/null
@@ -587,6 +666,7 @@ watch_view() {
   [ "$WATCH_THINKING" = 1 ] && think=true
   [ -d "$PROJECT_DIR" ] || echo "No transcripts yet in $PROJECT_DIR (waiting for the first round)."
 
+  [ "$PROVIDER" = codex ] && WATCH_FILTER="inputs | fromjson? | $CODEX_EVENT"
   # start_follower <old files> <new files> <history lines>: old files from
   # their end (or their last <history lines>), new files from their first
   # line, all through one jq so each line shows once.
@@ -821,7 +901,7 @@ case "$CMD" in
     cleanup_round "$((n - 1))" ;;
   prompt) render_prompt "${1:-N}" ;;
   config)
-    for v in LOOP_DIR WORKDIR NAME STATE_DIR SCRATCH CLAUDE_BIN MODEL EFFORT SUBAGENT_MODEL \
+    for v in LOOP_DIR WORKDIR NAME STATE_DIR SCRATCH PROVIDER CLAUDE_BIN CODEX_BIN CODEX_AUTO_REVIEW AGY_BIN MODEL EFFORT SUBAGENT_MODEL \
              PERMISSION_MODE MAX_ROUNDS MAX_TURNS MAX_FAILURES MAX_COST LIMIT_WAIT \
              TRANSIENT_WAIT CLASSIFIER_WAIT ROUND_IDLE_LIMIT CLEANUP_ENABLED CLEANUP_MODEL CLEANUP_TURNS ADD_DIRS EXPORT_ENV EXTRA_ARGS GIT_NAME GIT_EMAIL NOTIFY \
              KEEP_AWAKE TMUX_SESSION FOLLOW_LINES FOLLOW_WIDTH WATCH_LINES WATCH_THINKING \

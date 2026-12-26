@@ -1,6 +1,6 @@
 ---
 name: long-running-loop
-description: Run a long, multi-session piece of work with Claude Code as a loop of fresh, bounded rounds driven by loop.sh (MEMORY.md, PLAN.md, PROGRESS.md, PROMPT.md, INBOX.md, CLEANUP.md, detached runner, live and tmux views). Use when setting up such a loop for a new topic, writing its plan, starting, monitoring, showing its progress as an image, steering or troubleshooting it.
+description: Set up, run, monitor, steer or troubleshoot multi-session work in fresh, bounded rounds with Codex (GPT), Claude Code or Antigravity (agy). Use for long-running loops with a persistent plan, progress log, inbox and checkpoints, including progress images.
 ---
 
 # Long-running loop
@@ -11,10 +11,29 @@ context grows to hundreds of thousands of tokens, each answer gets slower and mo
 expensive, older details blur, and a crash or a usage limit loses the thread.
 
 This skill runs the work as a **loop of rounds**. Each round is a fresh, non-interactive
-`claude -p` session. It reads the plan and the state from files, does one bounded batch of
+agent session. It reads the plan and the state from files, does one bounded batch of
 work, commits, records what it did and ends with a status line. The driver, `loop.sh`,
 then starts the next round. Context stays small (each round starts from about 15k tokens of
 files), the work survives crashes and limits, and you steer it by writing to an inbox.
+
+## Choose the runner and agent
+
+Use the driver next to this file. On Windows use PowerShell 7 and `loop.ps1`,
+with `detach` for background runs and `panes` for Windows Terminal. On Unix use
+`loop.sh` with Bash, git and jq. Follow the user's choice of agent. Otherwise
+use the current agent for new loops. Run `init codex` for GPT via Codex CLI,
+`init agy` for Google Antigravity, or `init claude` for Claude Code. Bare
+`init` and older loops default to Claude. Re-running init keeps existing files.
+Check `config` before starting and preserve the existing loop's provider.
+
+Codex and Agy use each CLI's configured model unless MODEL is set. Omit Claude-only
+settings such as MAX_COST, MAX_TURNS, CLEANUP_TURNS, SUBAGENT_MODEL and PERMISSION_MODE.
+Set MAX_ROUNDS and a clear checkpoint. Check the selected CLI is signed in.
+Use the official CLI with its own permissions and credentials. On Windows,
+if the user authorizes automatic review for Codex, set `CODEX_AUTO_REVIEW=1`
+in loop.conf before starting. If approvals block
+commits, report the blocker. See [provider settings](README.md#providers) for
+Codex automatic review, logs, and Agy usage restrictions.
 
 ## The files
 
@@ -23,12 +42,12 @@ A loop is a directory (default `.loop/` at the root of the work tree) holding:
 | File | Holds | Who writes it |
 |---|---|---|
 | `MEMORY.md` | The few fundamental concepts no round may ever forget (where code belongs, what must never happen, how the work is judged). Every round reads it first and follows it over everything else. Strictly reserved for fundamentals: no tasks, steps, findings or paths; a handful of short entries at most. | You only (directly, or an inbox item that says "remember"); rounds never edit it on their own. |
-| `PLAN.md` | The plan only: goal, context, rules, gates, tracks of checklist items with IDs, decisions, the final report's contents. | You (or Claude, from your brief) at setup; rounds when the plan changes (an inbox instruction, a decision) and to tick items. |
+| `PLAN.md` | The plan only: goal, context, rules, gates, tracks of checklist items with IDs, decisions, the final report's contents. | You (or the agent, from your brief) at setup; rounds when the plan changes (an inbox instruction, a decision) and to tick items. |
 | `PROGRESS.md` | The state: Status, the ordered **Now** list, uncommitted work to preserve, open questions, blockers, one Log line per round. | Rounds, every round. |
 | `PROMPT.md` | The prompt every round starts with. Generic: it tells the round how to read, work and end. `{{PLACEHOLDERS}}` are filled in by `loop.sh`. | Rarely changed. Project rules go in PLAN.md, not here. |
 | `INBOX.md` | Your new instructions, as dated bullets. The next round folds them into PLAN or PROGRESS and empties it. | You, any time, even mid-round (`loop.sh inbox "..."`). |
 | `.read` | Optional, empty, git-ignored. While it exists, the running round reads the inbox at its next step (after a commit, a subagent's result, a long run) instead of next round, folds it in, then deletes `.read`. Every round also deletes it after its usual inbox read. | You (`loop.sh inbox --now "..."`, or `touch .loop/.read`); the round removes it. |
-| `CLEANUP.md` | Optional. The prompt of a short session (`CLEANUP_MODEL`, Sonnet by default) the driver runs after every round that ended with its status line: it stops processes the round left, empties TMPDIR, prunes stale build outputs, and ends with `CLEANUP: freed <N> GB, stopped <M> process(es)`, which the loop log shows as `Round N cleanup: …`. Absent: no cleanup. | You, at setup or any time. |
+| `CLEANUP.md` | Optional. The prompt of a short session (`CLEANUP_MODEL`, Sonnet on Claude, otherwise the round model) the driver runs after every round that ended with its status line: it stops processes the round left, empties TMPDIR, prunes stale build outputs, and ends with `CLEANUP: freed <N> GB, stopped <M> process(es)`, which the loop log shows as `Round N cleanup: …`. Absent: no cleanup. | You, at setup or any time. |
 | `loop.conf` | Settings (shell assignments); the environment overrides them. | You. |
 | `state/` | Logs (`loop.log`, `round-NNN.json`), lock, stop file, default scratch. Git-ignored. | `loop.sh`. |
 
@@ -42,7 +61,7 @@ When the user asks for a loop on some work:
 
 1. **Gather the brief** (their goal, constraints, references, how success is measured).
    Ask what you can't infer: the gates and the definition of done matter most.
-2. **Create the loop:** `loop.sh -d <work tree>/.loop init` copies the templates.
+2. **Create the loop:** `loop.sh -d <work tree>/.loop init <provider>` copies the templates.
 3. **Write PLAN.md** from the brief, replacing every `<placeholder>`:
    - **Goal** and out-of-scope, in a few sentences.
    - **Context:** the repository, branch, documents to read (with sections), references to
@@ -65,7 +84,7 @@ When the user asks for a loop on some work:
 5. **Adjust `loop.conf`:** model, effort, `GIT_NAME`/`GIT_EMAIL`, `SCRATCH` on a disk with
    room for builds, `ADD_DIRS` for other directories the rounds need, `EXPORT_ENV` (for
    example `CARGO_BUILD_JOBS=4` so parallel builds don't overheat the machine),
-   `MAX_ROUNDS`, `MAX_COST`.
+   `MAX_ROUNDS`, and for Claude, `MAX_COST`.
 6. **Commit the loop directory** on the branch the rounds will work on.
 7. **Start and watch:** `loop.sh -d … start`, then `loop.sh -d … tmux`.
 
@@ -88,7 +107,7 @@ $L -d .loop stop --now        # stop now, killing the round (its files stay on d
 `-d` defaults to `./.loop`, so from the work tree's root `loop.sh start` is enough.
 
 **On Windows, use `loop.ps1`** (PowerShell 7+, next to `loop.sh`) with the same arguments:
-`loop.ps1 -d .loop detach`. It needs only git and the `claude` CLI. `detach` starts the loop
+`loop.ps1 -d .loop detach`. It needs only git and the selected CLI. `detach` starts the loop
 in a hidden window of its own, so closing the terminal doesn't stop it, and `panes` (alias
 `tmux`) opens `watch`, `follow` and `commits` as panes of a Windows Terminal tab. Paths in
 `loop.conf` can be Windows paths; the file keeps its shell syntax. Output is coloured in a
@@ -156,9 +175,9 @@ After a round that printed its status line, the driver runs the CLEANUP.md sessi
 its `CLEANUP:` line; a round without one keeps its leftovers for a look.
 
 The driver also stops on: the stop file, `MAX_ROUNDS` rounds in this run, `MAX_FAILURES` failed sessions
-in a row, `MAX_COST`. Rounds without a commit never stop it: a round may only measure or probe.
+in a row, or `MAX_COST` on Claude. Rounds without a commit never stop it: a round may only measure or probe.
 
-A watchdog kills a hung round: one that writes nothing (its transcript, a subagent's, its
+On Bash a watchdog kills a hung round: one that writes nothing (its transcript, a subagent's, its
 logs) for `ROUND_IDLE_LIMIT` seconds, by default the longest allowed Bash command
 (`BASH_MAX_TIMEOUT_MS`) plus 15 minutes. The killed round counts as a failed one and the next
 round starts; without the watchdog, a stalled session (a dropped connection, a wedged tool)
@@ -216,7 +235,7 @@ already encode them.
   (dead pid) is ignored automatically, and `stop --now` removes it.
 - **A round ended with "no status line":** read its `state/logs/round-NNN.json` (`.result`,
   `.errors`, `.subtype`). The next round recovers its uncommitted work.
-- **Views show no events:** transcripts live in `~/.claude/projects/<work tree path with
+- **Claude views show no events:** transcripts live in `~/.claude/projects/<work tree path with
   every non-alphanumeric character as "-">/`; `config` prints the path (`PROJECT_DIR`).
-- **Rounds are too expensive:** lower `EFFORT`, set `MAX_COST`, make batches smaller in
+- **Rounds are too expensive:** lower `EFFORT`, set `MAX_ROUNDS`, make batches smaller in
   PLAN's rules, check that rounds don't read whole large files.

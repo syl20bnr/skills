@@ -1,8 +1,8 @@
-# long-running-loop: runs a long task as a loop of fresh Claude Code sessions.
+# long-running-loop: runs a long task as a loop of fresh Claude Code, Codex or Antigravity sessions.
 #
 # The Windows-native driver, in PowerShell 7: the same loop directory, files, settings
 # and commands as loop.sh, with no bash, jq or tmux. Each round is a new,
-# non-interactive `claude -p` session with an empty context. It reads the loop's files,
+# non-interactive agent session with an empty context. It reads the loop's files,
 # does one bounded batch of work, commits, records what it did and ends with a status
 # line; then the next round starts.
 #
@@ -18,7 +18,7 @@
 #
 # Usage: loop.ps1 [-d LOOP_DIR] COMMAND [ARGS]
 #
-#   init              create LOOP_DIR with the six files, loop.conf and state\
+#   init [PROVIDER]   create a loop for claude (default), codex or agy
 #   run               run the loop in this terminal (Ctrl-C kills the current round)
 #   detach            run the loop in the background, in a hidden window of its own
 #   stop [--now]      stop after the current round (--now: kill the round too)
@@ -38,7 +38,7 @@
 #
 # Settings: LOOP_DIR\loop.conf (the shell assignments loop.sh reads), overridden by the
 # environment. `loop.ps1 config` lists them all with their values. Requires PowerShell
-# 7+, git and the claude CLI; Windows Terminal for `panes`.
+# 7+, git and the selected agent CLI; Windows Terminal for `panes`.
 #Requires -Version 7.0
 
 $ErrorActionPreference = 'Continue'
@@ -106,12 +106,18 @@ $ME = Split-Path -Leaf $SELF
 # ---------------------------------------------------------------- init
 
 if ($CMD -eq 'init') {
+  $providerName = if ($CMD_ARGS.Count) { $CMD_ARGS[0].ToLowerInvariant() } else { 'claude' }
+  if ($CMD_ARGS.Count -gt 1 -or $providerName -notin 'claude', 'codex', 'agy') { Die 'Usage: init [claude|codex|agy]' }
   if (-not (Test-Path -LiteralPath $TEMPLATES)) { Die "Templates not found in $TEMPLATES." }
   New-Item -ItemType Directory -Force -Path (Join-Path $LOOP_DIR 'state') | Out-Null
   foreach ($f in 'MEMORY.md', 'PLAN.md', 'PROGRESS.md', 'PROMPT.md', 'INBOX.md', 'CLEANUP.md', 'loop.conf') {
     $dst = Join-Path $LOOP_DIR $f
     if (Test-Path -LiteralPath $dst) { Out-Line "kept     $dst" }
-    else { Copy-Item -LiteralPath (Join-Path $TEMPLATES $f) -Destination $dst; Out-Line "created  $dst" }
+    else {
+      Copy-Item -LiteralPath (Join-Path $TEMPLATES $f) -Destination $dst -ErrorAction Stop
+      if ($f -eq 'loop.conf') { [IO.File]::AppendAllText($dst, "`nPROVIDER=$providerName`n") }
+      Out-Line "created  $dst"
+    }
   }
   $gi = Join-Path $LOOP_DIR '.gitignore'
   if (-not (Test-Path -LiteralPath $gi)) { [IO.File]::WriteAllText($gi, "state/`n.read`n") }
@@ -121,7 +127,7 @@ Next:
   0. Write in MEMORY.md only the few fundamental concepts no round may ever forget
      (or leave it empty); everything else goes in PLAN.md.
   1. Write PLAN.md (the goal, rules, gates and checklists) and the first "Now" items
-     of PROGRESS.md. Ask Claude to draft them from your brief if you like.
+     of PROGRESS.md. Ask your agent to draft them from your brief if you like.
   2. List in CLEANUP.md what every round must clean up at its end (or delete it).
   3. Adjust loop.conf (model, effort, limits, extra directories, environment).
   4. Commit the loop directory, then: $ME -d $LOOP_DIR detach
@@ -178,7 +184,17 @@ $NAME = Setting NAME (Split-Path -Leaf $WORKDIR)
 $STATE_DIR = Get-FullPath (Setting STATE_DIR (Join-Path $LOOP_DIR 'state'))
 $SCRATCH = Get-FullPath (Setting SCRATCH (Join-Path $STATE_DIR 'scratch'))
 $CLAUDE_BIN = Setting CLAUDE_BIN 'claude'
-$MODEL = Setting MODEL 'claude-opus-5-5'
+$PROVIDER = Setting PROVIDER 'claude'
+$CODEX_BIN = Setting CODEX_BIN 'codex'
+$CODEX_AUTO_REVIEW = Setting CODEX_AUTO_REVIEW '0'
+$AGY_BIN = Setting AGY_BIN 'agy'
+$AgentBin = switch ($PROVIDER) {
+  'claude' { $CLAUDE_BIN }
+  'codex' { $CODEX_BIN }
+  'agy' { $AGY_BIN }
+  default { Die "Unknown PROVIDER '$PROVIDER'. Choose claude, codex or agy." }
+}
+$MODEL = Setting MODEL $(if ($PROVIDER -eq 'claude') { 'claude-opus-5-5' } else { '' })
 $EFFORT = Setting EFFORT 'high'
 $SUBAGENT_MODEL = Setting SUBAGENT_MODEL 'sonnet'
 $PERMISSION_MODE = Setting PERMISSION_MODE 'auto'
@@ -190,7 +206,7 @@ $LIMIT_WAIT = [int](Setting LIMIT_WAIT 1800)
 $TRANSIENT_WAIT = [int](Setting TRANSIENT_WAIT 300)
 $CLASSIFIER_WAIT = [int](Setting CLASSIFIER_WAIT 600)
 $CLEANUP_ENABLED = Setting CLEANUP_ENABLED 1
-$CLEANUP_MODEL = Setting CLEANUP_MODEL 'claude-sonnet-5-5'
+$CLEANUP_MODEL = Setting CLEANUP_MODEL $(if ($PROVIDER -eq 'claude') { 'claude-sonnet-5-5' } else { $MODEL })
 $CLEANUP_TURNS = Setting CLEANUP_TURNS 40
 $ADD_DIRS = Setting ADD_DIRS
 $EXPORT_ENV = Setting EXPORT_ENV
@@ -229,6 +245,8 @@ if (-not (Test-Path -LiteralPath $SUMMARY)) { [IO.File]::WriteAllText($SUMMARY, 
 # non-alphanumeric character replaced by a dash (C:\src\app -> C--src-app).
 $CLAUDE_HOME = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
 $PROJECT_DIR = Join-Path $CLAUDE_HOME (Join-Path 'projects' ($WORKDIR -replace '[^A-Za-z0-9]', '-'))
+
+if ($PROVIDER -ne 'claude') { $PROJECT_DIR = $LOGS }
 
 # ---------------------------------------------------------------- helpers
 
@@ -315,6 +333,12 @@ function Get-FirstLine([string]$path) {
 # records; other sessions in the same folder are skipped (the newest session
 # is the fallback).
 function Get-TranscriptFiles {
+  if ($PROVIDER -ne 'claude') {
+    if ($PROVIDER -eq 'codex') {
+      Get-ChildItem -LiteralPath $LOGS -Filter 'round-*.jsonl' -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+    return
+  }
   if (-not (Test-Path -LiteralPath $PROJECT_DIR)) { return }
   $all = @(Get-ChildItem -LiteralPath $PROJECT_DIR -Filter '*.jsonl' -File -ErrorAction SilentlyContinue |
       Sort-Object LastWriteTimeUtc -Descending)
@@ -370,7 +394,25 @@ function Get-ResultText($content) {
 
 # Transcript events, sorted: key, time, kind, text. The key (timestamp|uuid|index)
 # orders and deduplicates them.
+function Get-CodexEvent($event) {
+  if ($event.type -notin 'item.started', 'item.completed') { return }
+  $item = $event.item
+  $text = switch ($item.type) {
+    'agent_message' { $item.text }
+    'command_execution' { "$($item.status) $($item.command)" }
+    'error' { $item.message }
+    default { return }
+  }
+  [pscustomobject]@{ Hms = '--:--:--'; Kind = $item.type; Text = $text -replace '[\r\n\t]', ' ' }
+}
+
 function Get-Events([bool]$think) {
+  if ($PROVIDER -eq 'codex') {
+    foreach ($f in @(Get-TranscriptFiles)) {
+      Get-Content -LiteralPath $f -Tail $EVENT_TAIL | ForEach-Object { Get-CodexEvent (ConvertFrom-JsonLine $_) }
+    }
+    return
+  }
   $rows = foreach ($f in @(Get-TranscriptFiles)) {
     foreach ($line in @(Get-Content -LiteralPath $f -Tail $EVENT_TAIL -ErrorAction SilentlyContinue)) {
       $l = ConvertFrom-JsonLine $line
@@ -419,14 +461,59 @@ function Stop-ProcessTree([int]$root) {
 
 # ---------------------------------------------------------------- run
 
-# Runs one claude session in the work tree, the prompt on its stdin, its JSON
-# output in $log and its stderr next to it. Returns the exit code.
-function Invoke-Session([string]$prompt, [string]$log, [string[]]$sessionArgs) {
+# Keep the native event stream separate from the final answer. Only the latter
+# can stop the loop, even when a tool prints an example ROUND line.
+function Invoke-Session([int]$n, [string]$kind, [string]$log) {
+  $isCleanup = $kind -eq 'cleanup'
+  $modelName = if ($isCleanup) { $CLEANUP_MODEL } else { $MODEL }
+  $limit = if ($isCleanup) { $CLEANUP_TURNS } else { $MAX_TURNS }
+  $promptText = Get-RenderedPrompt $n $(if ($isCleanup) { $CLEANUP } else { $PROMPT })
   $err = [IO.Path]::ChangeExtension($log, '.stderr')
+  $events = [IO.Path]::ChangeExtension($log, '.jsonl')
+  $answer = [IO.Path]::ChangeExtension($log, '.txt')
+  $options = @(Get-AddDirArgs)
+  if ($modelName) { $options += '--model', $modelName }
+  if (-not $isCleanup) { $options += @($EXTRA_ARGS -split '\s+' | Where-Object { $_ }) }
   Push-Location -LiteralPath $WORKDIR
   try {
-    $prompt | & $CLAUDE_BIN -p @sessionArgs > $log 2> $err
-    $LASTEXITCODE
+    if ($PROVIDER -eq 'claude') {
+      $options += '--permission-mode', $PERMISSION_MODE, '--output-format', 'json', '--name', "$NAME $kind $n"
+      if (-not $isCleanup) { $options += '--effort', $EFFORT }
+      if ($limit -gt 0) { $options += '--max-turns', "$limit" }
+      $promptText | & $AgentBin -p @options > $log 2> $err
+      return $LASTEXITCODE
+    }
+
+    # Reserve the round number even if the driver is interrupted.
+    [IO.File]::WriteAllText($log, '{}')
+    $failedTurn = $false
+    $r = @{ provider = $PROVIDER; errors = @() }
+    if ($PROVIDER -eq 'codex') {
+      [IO.File]::WriteAllText($answer, '')
+      if ($CODEX_AUTO_REVIEW -eq '1') { $options += '--approve-for-me' }
+      else { $options += '--sandbox', 'workspace-write' }
+      $promptText | & $AgentBin exec --json -o $answer -c "model_reasoning_effort=$EFFORT" @options - > $events 2> $err
+      $code = $LASTEXITCODE
+      foreach ($line in [IO.File]::ReadLines($events)) {
+        $event = ConvertFrom-JsonLine $line
+        if ($event.type -eq 'turn.completed') { $r.usage = $event.usage }
+        if ($event.type -eq 'turn.failed') { $failedTurn = $true; $r.errors += $event.error.message }
+        if ($event.type -eq 'error') { $r.errors += $event.message }
+      }
+      $r.result = [IO.File]::ReadAllText($answer)
+    } else {
+      & $AgentBin --print $promptText --output-format json --effort $EFFORT @options > $events 2> $err
+      $code = $LASTEXITCODE
+      $reply = Read-Json $events
+      $r.result = $reply.response
+      $r.usage = $reply.usage
+      $r.num_turns = $reply.num_turns
+      if ($reply.error) { $r.errors += $reply.error }
+      if ($reply.status -ne 'SUCCESS' -or $reply.error) { $code = 1 }
+    }
+    $r.is_error = $code -ne 0 -or $failedTurn
+    [IO.File]::WriteAllText($log, ($r | ConvertTo-Json -Depth 8))
+    return $code
   } finally { Pop-Location }
 }
 
@@ -451,11 +538,10 @@ function Get-AddDirArgs {
 function Invoke-Cleanup([int]$n) {
   if ($CLEANUP_ENABLED -ne '1' -or -not (Test-Path -LiteralPath $CLEANUP)) { return }
   $log = Get-LogPath 'cleanup' $n
-  $cargs = @('--model', $CLEANUP_MODEL, '--permission-mode', $PERMISSION_MODE,
-    '--output-format', 'json', '--max-turns', $CLEANUP_TURNS) + (Get-AddDirArgs) + @('--name', "$NAME cleanup $n")
-  $code = Invoke-Session (Get-RenderedPrompt $n $CLEANUP) $log $cargs
+  $code = Invoke-Session $n 'cleanup' $log
   $r = Read-Json $log
   $script:TotalCost += [double]($r.total_cost_usd ?? 0)
+  if ($code -ne 0 -or $r.is_error) { Say "Round $n cleanup: failed (exit $code), see $log."; return }
   $out = @("$($r.result)" -split "`r?`n" | Where-Object { $_ -match '^CLEANUP: ' }) | Select-Object -Last 1
   Say "Round $n cleanup: $(if ($out) { $out } else { "no CLEANUP line (exit $code), see $log" })."
 }
@@ -465,8 +551,10 @@ function Set-RoundEnvironment {
   $env:TMPDIR = $tmp; $env:TMP = $tmp; $env:TEMP = $tmp
   $env:BASH_DEFAULT_TIMEOUT_MS = $BASH_DEFAULT_TIMEOUT_MS
   $env:BASH_MAX_TIMEOUT_MS = $BASH_MAX_TIMEOUT_MS
-  if (-not $env:CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS) { $env:CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = '0' }
-  $env:CLAUDE_CODE_SUBAGENT_MODEL = $SUBAGENT_MODEL
+  if ($PROVIDER -eq 'claude') {
+    if (-not $env:CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS) { $env:CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = '0' }
+    $env:CLAUDE_CODE_SUBAGENT_MODEL = $SUBAGENT_MODEL
+  }
   if ($GIT_NAME) { $env:GIT_AUTHOR_NAME = $GIT_NAME; $env:GIT_COMMITTER_NAME = $GIT_NAME }
   if ($GIT_EMAIL) { $env:GIT_AUTHOR_EMAIL = $GIT_EMAIL; $env:GIT_COMMITTER_EMAIL = $GIT_EMAIL }
   foreach ($kv in ($EXPORT_ENV -split '\s+' | Where-Object { $_ -match '=' })) {
@@ -489,7 +577,8 @@ function Enable-KeepAwake {
 function Stop-Loop([int]$code) { $script:EndedCleanly = $true; exit $code }
 
 function Start-Loop {
-  if (-not (Get-Command $CLAUDE_BIN -ErrorAction SilentlyContinue)) { Die "The claude CLI ($CLAUDE_BIN) is not on PATH." }
+  if (-not (Get-Command $AgentBin -ErrorAction SilentlyContinue)) { Die "The $PROVIDER CLI ($AgentBin) is not on PATH." }
+  if ($MAX_COST -and $PROVIDER -ne 'claude') { Die "MAX_COST needs Claude dollar usage. Set MAX_ROUNDS instead." }
   foreach ($f in $PLAN, $PROGRESS, $PROMPT) { if (-not (Test-Path -LiteralPath $f)) { Die "Missing $f (run init)." } }
   if (-not (Test-Path -LiteralPath $INBOX)) { [IO.File]::WriteAllText($INBOX, "# Inbox`n") }
   $running = Get-RunningPid
@@ -499,16 +588,11 @@ function Start-Loop {
 
   Set-RoundEnvironment
   Enable-KeepAwake
-  $base = @('--model', $MODEL, '--effort', $EFFORT, '--permission-mode', $PERMISSION_MODE, '--output-format', 'json')
-  if ($MAX_TURNS -gt 0) { $base += '--max-turns', "$MAX_TURNS" }
-  $base += Get-AddDirArgs
-  $extra = @($EXTRA_ARGS -split '\s+' | Where-Object { $_ })
-
   $script:TotalCost = 0.0
   $script:EndedCleanly = $false
   $failures = 0; $rounds = 0
   try {
-    Say "Loop started in $WORKDIR ($MODEL, effort $EFFORT, at most $MAX_ROUNDS rounds)."
+    Say "Loop started in $WORKDIR ($PROVIDER, model $(if ($MODEL) { $MODEL } else { 'default' }), effort $EFFORT, at most $MAX_ROUNDS rounds)."
     while ($rounds -lt $MAX_ROUNDS) {
       if (Test-Path -LiteralPath $STOP_FILE) { Say 'Stopped on request.'; Remove-Item -LiteralPath $STOP_FILE; Stop-Loop 0 }
       $n = Get-NextRound
@@ -516,8 +600,7 @@ function Start-Loop {
       $before = G rev-parse HEAD 2>$null; if (-not $before) { $before = 'none' }
       $at = G log -1 --format=%h 2>$null; if (-not $at) { $at = 'none' }
       Say "Round $n starting at $at."
-      $code = Invoke-Session (Get-RenderedPrompt $n) $log ($base + @('--name', "$NAME round $n") + $extra)
-
+      $code = Invoke-Session $n 'round' $log
       $r = Read-Json $log
       $result = "$($r.result)"
       $isError = [bool]$r.is_error
@@ -527,9 +610,14 @@ function Start-Loop {
       $script:TotalCost += $cost
       $commits = 0
       if ($before -ne 'none') { $c = G rev-list --count "$before..HEAD" 2>$null; if ($c) { $commits = [int]$c } }
-      $status = @($result -split "`r?`n" | Where-Object { $_ -match '^ROUND: ' }) | Select-Object -Last 1
-      Say ("Round $n ended: exit $code, $turns turns, `$$(Format-Money $cost) (total `$$(Format-Money $script:TotalCost)), " +
-        "$commits commit(s), $(if ($status) { $status } else { 'no status line' }).")
+      $status = ($result.TrimEnd() -split "`r?`n")[-1]
+      if ($status -cnotmatch '^ROUND: (CONTINUE|CHECKPOINT|BLOCKED|DONE)( |$)') { $status = $null }
+      $usage = switch ($PROVIDER) {
+        'claude' { "$turns turns, `$$(Format-Money $cost) (total `$$(Format-Money $script:TotalCost))" }
+        default { if ($r.usage) { "$($r.usage.input_tokens) input / $($r.usage.output_tokens) output tokens" } else { 'usage unavailable' } }
+      }
+      if ($code -ne 0 -or $isError) { $status = $null }
+      Say "Round $n ended: exit $code, $usage, $commits commit(s), $(if ($status) { $status } else { 'no status line' })."
       if ($status) { Invoke-Cleanup $n }
 
       # Waits that don't count as a round: usage limit, lost safety classifier
@@ -541,7 +629,7 @@ function Start-Loop {
       }
       $text = "$result $errors $stderrTail"
       $waitS = 0
-      if (-not $status -and $text -match 'usage limit|rate limit|hit your limit|limit reached|resets? (at|in)') {
+      if (-not $status -and $text -match 'usage limit|rate limit|too many requests|quota exceeded|hit your limit|limit reached|resets? (at|in)') {
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $reset = if ($text -match '\|(\d{9,})') { [long]$Matches[1] } else { 0 }
         $waitS = if ($reset -gt $now) { [int]($reset - $now + 120) } else { $LIMIT_WAIT }
@@ -549,7 +637,7 @@ function Start-Loop {
       } elseif ($errors -match 'auto mode is unavailable|no safety verdict') {
         $waitS = $CLASSIFIER_WAIT
         Say "Auto mode's safety check is unavailable (server side); retrying in $([int][math]::Floor($waitS / 60)) min."
-      } elseif (-not $status -and $commits -eq 0 -and $turns -le 2 -and $text -match 'API Error: 5[0-9][0-9]|overloaded') {
+      } elseif (-not $status -and $commits -eq 0 -and $turns -le 2 -and $text -match 'API Error: 5[0-9][0-9]|overloaded|unexpected status 5[0-9][0-9]|temporarily unavailable') {
         $waitS = $TRANSIENT_WAIT
         Say "Transient API error; retrying in $([int][math]::Floor($waitS / 60)) min."
       }
@@ -562,7 +650,7 @@ function Start-Loop {
       }
 
       $rounds++
-      if ($code -ne 0 -or $isError -or -not $result) {
+      if ($code -ne 0 -or $isError -or -not $status) {
         $failures++
         if ($failures -ge $MAX_FAILURES) { Say "$MAX_FAILURES failed rounds in a row; see $LOGS."; Stop-Loop 4 }
       } else { $failures = 0 }
@@ -650,6 +738,11 @@ function Get-OneLine([string]$s, [int]$max) { $s = $s -replace "`r?`n", ' ⏎ ';
 # errors in red; subagents' lines are marked [sub].
 function Format-WatchLines([string]$line) {
   $l = ConvertFrom-JsonLine $line
+  if ($PROVIDER -eq 'codex') {
+    $event = Get-CodexEvent $l
+    if ($event) { "[$($event.Kind)] $($event.Text)" }
+    return
+  }
   if (-not $l -or $l.type -notin 'assistant', 'user') { return }
   if ($l.uuid) { if (-not $script:Seen.Add([string]$l.uuid)) { return } }
   $now = Get-Seconds $l.timestamp
@@ -881,7 +974,7 @@ switch ($CMD) {
   }
   'prompt' { [Console]::Out.Write((Get-RenderedPrompt $(if ($CMD_ARGS.Count) { $CMD_ARGS[0] } else { 'N' }))) }
   'config' {
-    foreach ($v in 'LOOP_DIR', 'WORKDIR', 'NAME', 'STATE_DIR', 'SCRATCH', 'CLAUDE_BIN', 'MODEL', 'EFFORT', 'SUBAGENT_MODEL',
+    foreach ($v in 'LOOP_DIR', 'WORKDIR', 'NAME', 'STATE_DIR', 'SCRATCH', 'PROVIDER', 'CLAUDE_BIN', 'CODEX_BIN', 'CODEX_AUTO_REVIEW', 'AGY_BIN', 'MODEL', 'EFFORT', 'SUBAGENT_MODEL',
       'PERMISSION_MODE', 'MAX_ROUNDS', 'MAX_TURNS', 'MAX_FAILURES', 'MAX_COST', 'LIMIT_WAIT',
       'TRANSIENT_WAIT', 'CLASSIFIER_WAIT', 'CLEANUP_ENABLED', 'CLEANUP_MODEL', 'CLEANUP_TURNS', 'ADD_DIRS', 'EXPORT_ENV',
       'EXTRA_ARGS', 'GIT_NAME', 'GIT_EMAIL', 'NOTIFY', 'KEEP_AWAKE', 'COLOR', 'FOLLOW_LINES', 'FOLLOW_WIDTH', 'WATCH_LINES',

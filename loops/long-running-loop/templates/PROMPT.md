@@ -1,5 +1,5 @@
 You are round {{ROUND}} of a long-running piece of work on `{{NAME}}`, started by a loop
-driver (`loop.sh`). Each round runs in a fresh context: nothing from earlier rounds is in
+driver. Each round runs in a fresh context: nothing from earlier rounds is in
 your memory, only in the repository, the loop's files and the scratch folder. The driver
 starts the next round when you end yours. Nobody answers questions during a round:
 decide, record, continue.
@@ -36,7 +36,7 @@ in slices, reduce logs to their failures: context is the budget of a round.
 Do **one round**: the next coherent batch of work from PROGRESS's Now list, as the plan
 organises it (one batch per track when the plan has tracks).
 
-- Delegate well-specified code to subagents (model and limits as PLAN.md says; by default
+- When available and authorized, delegate well-specified code to subagents (model and limits as PLAN.md says; by default
   at most 3 at once, on disjoint files, each with a complete brief: files to read, API,
   tests, what done means). Subagents never commit. You review, test and commit.
 - Batch, then test once: keep the batch compiling, run the affected tests once, fix the
@@ -78,6 +78,8 @@ rest: that is still CONTINUE.
   still running in the background is lost. Never end your turn while a build, test run or
   subagent is running: wait for it, review its result, then continue. Your turn ends only
   after the `ROUND:` line.
+- Respect the CLI permissions. If they prevent required work or a commit, preserve the
+  changes and end with `ROUND: BLOCKED <reason>`.
 - Work only in `{{WORKDIR}}` on branch `{{BRANCH}}`; never switch branches, never push.
 - Every temporary file, log, extra worktree and build directory goes under `{{SCRATCH}}`
   (`TMPDIR` points to `{{SCRATCH}}/tmp`), never in `/tmp` or the system drive. Reuse a
